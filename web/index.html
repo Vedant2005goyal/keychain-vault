@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0f172a" />
+    <title>Keychain Vault</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="container">
+      <div id="insecure-banner" class="banner banner-warn hidden" role="alert">
+        Web Crypto requires a secure context (<code>https://</code> or
+        <code>http://localhost</code>). Encryption and clipboard copy will not work on plain HTTP LAN URLs.
+      </div>
+
+      <!-- Lock / Import View -->
+      <section id="lock-view" class="card">
+        <header class="header">
+          <h1>Keychain Vault</h1>
+          <p class="subtitle">Offline Apple Passwords viewer</p>
+        </header>
+
+        <div id="saved-vault-info" class="vault-status hidden">
+          <div>
+            <strong id="saved-vault-label">Saved encrypted vault</strong>
+            <div id="saved-vault-meta" class="muted"></div>
+          </div>
+          <button id="change-vault-btn" type="button" class="btn-link">Replace</button>
+        </div>
+
+        <div id="import-box" class="import-box">
+          <label for="vault-file" class="file-label">
+            <span>Select <code>vault.enc</code></span>
+            <input id="vault-file" type="file" accept=".enc,.json,application/json" />
+          </label>
+          <div id="selected-file-name" class="muted"></div>
+        </div>
+
+        <form id="unlock-form" class="stack">
+          <label class="field">
+            <span>Master password</span>
+            <input
+              id="master-password"
+              type="password"
+              autocomplete="current-password"
+              placeholder="Enter master password"
+              required
+            />
+          </label>
+          <p id="unlock-error" class="error hidden" role="alert"></p>
+          <button id="unlock-btn" type="submit" class="btn-primary">Unlock Vault</button>
+        </form>
+
+        <div id="clear-row" class="footer-actions hidden">
+          <button id="clear-vault-btn" type="button" class="btn-link danger">
+            Remove cached vault from browser
+          </button>
+        </div>
+      </section>
+
+      <!-- Unlocked Vault View -->
+      <section id="vault-view" class="hidden">
+        <div class="toolbar">
+          <input
+            id="search-input"
+            type="search"
+            placeholder="Search site, title, or username..."
+            aria-label="Search passwords"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+          />
+          <button id="lock-btn" type="button" class="btn-secondary">Lock</button>
+        </div>
+
+        <div class="meta-bar">
+          <span id="entry-count" class="muted"></span>
+          <span id="exported-at" class="muted"></span>
+        </div>
+
+        <div id="entries-list" class="entries-list"></div>
+        <p id="empty-state" class="empty hidden">No matching entries.</p>
+      </section>
+    </main>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
