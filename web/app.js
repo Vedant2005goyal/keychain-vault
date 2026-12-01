@@ -1,12 +1,15 @@
 const DB_NAME = "keychain-vault-db";
 const STORE_NAME = "vault";
 const VAULT_KEY = "current";
+const BIO_KEY = "biometric";
 const AUTO_LOCK_MS = 5 * 60 * 1000;
 
 const $ = (id) => document.getElementById(id);
 
 let pendingEnvelope = null;
 let cachedRecord = null;
+let biometricRecord = null;
+let sessionPassword = null;
 let unlockedEntries = null;
 let expandedId = null;
 let autoLockTimer = null;
@@ -65,6 +68,140 @@ function base64ToBytes(b64) {
     bytes[i] = bin.charCodeAt(i);
   }
   return bytes;
+}
+
+function bytesToBase64(buf) {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin);
+}
+
+function supportsWebAuthn() {
+  return Boolean(
+    window.isSecureContext &&
+      window.PublicKeyCredential &&
+      navigator.credentials?.create
+  );
+}
+
+async function deriveBioWrapKey(prfOutput, saltBytes) {
+  const hkdfKey = await crypto.subtle.importKey(
+    "raw",
+    prfOutput,
+    "HKDF",
+    false,
+    ["deriveKey"]
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: saltBytes,
+      info: new TextEncoder().encode("keychain-vault-bio-v1"),
+    },
+    hkdfKey,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+
+async function enableFingerprint(masterPassword) {
+  const prfSalt = crypto.getRandomValues(new Uint8Array(32));
+  const cred = await navigator.credentials.create({
+    publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      rp: { name: "Keychain Vault", id: window.location.hostname },
+      user: {
+        id: crypto.getRandomValues(new Uint8Array(16)),
+        name: "vault-user",
+        displayName: "Vault User",
+      },
+      pubKeyCredParams: [
+        { type: "public-key", alg: -7 },
+        { type: "public-key", alg: -257 },
+      ],
+      authenticatorSelection: {
+        authenticatorAttachment: "platform",
+        userVerification: "required",
+        residentKey: "preferred",
+      },
+      timeout: 60000,
+      extensions: { prf: { eval: { first: prfSalt } } },
+    },
+  });
+
+  const ext = cred.getClientExtensionResults()?.prf;
+  let prfFirst = ext?.results?.first;
+
+  if (!prfFirst && ext?.enabled) {
+    const assertion = await navigator.credentials.get({
+      publicKey: {
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
+        rpId: window.location.hostname,
+        allowCredentials: [{ id: cred.rawId, type: "public-key" }],
+        userVerification: "required",
+        timeout: 60000,
+        extensions: { prf: { eval: { first: prfSalt } } },
+      },
+    });
+    prfFirst = assertion.getClientExtensionResults()?.prf?.results?.first;
+  }
+
+  if (!prfFirst) {
+    throw new Error("Fingerprint PRF is not supported on this browser/device.");
+  }
+
+  const wrapKey = await deriveBioWrapKey(prfFirst, prfSalt);
+  const wrapIv = crypto.getRandomValues(new Uint8Array(12));
+  const wrapped = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: wrapIv },
+    wrapKey,
+    new TextEncoder().encode(masterPassword)
+  );
+
+  const record = {
+    credentialIdB64: bytesToBase64(cred.rawId),
+    prfSaltB64: bytesToBase64(prfSalt),
+    wrapIvB64: bytesToBase64(wrapIv),
+    wrappedPasswordB64: bytesToBase64(wrapped),
+    createdAt: new Date().toISOString(),
+  };
+
+  await dbPut(BIO_KEY, record);
+  return record;
+}
+
+async function unwrapPasswordWithFingerprint(bioRecord) {
+  const prfSalt = base64ToBytes(bioRecord.prfSaltB64);
+  const assertion = await navigator.credentials.get({
+    publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      rpId: window.location.hostname,
+      allowCredentials: [
+        { id: base64ToBytes(bioRecord.credentialIdB64), type: "public-key" },
+      ],
+      userVerification: "required",
+      timeout: 60000,
+      extensions: { prf: { eval: { first: prfSalt } } },
+    },
+  });
+
+  const prfFirst = assertion.getClientExtensionResults()?.prf?.results?.first;
+  if (!prfFirst) {
+    throw new Error("Fingerprint verification did not return a PRF key.");
+  }
+
+  const wrapKey = await deriveBioWrapKey(prfFirst, prfSalt);
+  const plainBuf = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: base64ToBytes(bioRecord.wrapIvB64) },
+    wrapKey,
+    base64ToBytes(bioRecord.wrappedPasswordB64)
+  );
+  return new TextDecoder().decode(plainBuf);
 }
 
 async function decryptVault(envelope, masterPassword) {
@@ -175,7 +312,7 @@ function showToast(message) {
   toast.textContent = message;
   toast.classList.remove("hidden");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.add("hidden"), 1800);
+  toastTimer = setTimeout(() => toast.classList.add("hidden"), 2500);
 }
 
 async function copyText(text, label) {
@@ -197,6 +334,7 @@ function resetAutoLock() {
 
 function lockVault(reason) {
   unlockedEntries = null;
+  sessionPassword = null;
   expandedId = null;
   clearTimeout(autoLockTimer);
   clearInterval(totpTimer);
@@ -209,13 +347,23 @@ function lockVault(reason) {
   if (reason) showToast(reason);
 }
 
+function refreshBioToggle() {
+  const btn = $("bio-toggle-btn");
+  const canUse = supportsWebAuthn() && (Boolean(biometricRecord) || Boolean(sessionPassword));
+  btn.classList.toggle("hidden", !canUse);
+  btn.textContent = biometricRecord ? "FP: On" : "Enable FP";
+}
+
 function refreshLockView() {
   const hasSaved = Boolean(cachedRecord?.envelope);
   const showImport = !hasSaved || Boolean(pendingEnvelope);
+  const canBioUnlock =
+    hasSaved && !pendingEnvelope && Boolean(biometricRecord) && supportsWebAuthn();
 
   $("saved-vault-info").classList.toggle("hidden", !hasSaved || Boolean(pendingEnvelope));
   $("import-box").classList.toggle("hidden", !showImport);
   $("clear-row").classList.toggle("hidden", !hasSaved);
+  $("bio-unlock-btn").classList.toggle("hidden", !canBioUnlock);
 
   if (hasSaved) {
     $("saved-vault-label").textContent = cachedRecord.fileName || "vault.enc";
@@ -442,6 +590,29 @@ function buildEntryDetails(entry) {
 
 // --- Event Wiring ---
 
+async function openVaultWithPassword(record, password) {
+  const payload = await decryptVault(record.envelope, password);
+  if (pendingEnvelope) {
+    await dbPut(VAULT_KEY, pendingEnvelope);
+    cachedRecord = pendingEnvelope;
+    pendingEnvelope = null;
+    $("selected-file-name").textContent = "";
+  }
+
+  sessionPassword = password;
+  unlockedEntries = payload.entries || [];
+  $("master-password").value = "";
+  $("lock-view").classList.add("hidden");
+  $("vault-view").classList.remove("hidden");
+  $("exported-at").textContent = payload.exportedAt
+    ? `Exported ${new Date(payload.exportedAt).toLocaleDateString()}`
+    : "";
+  refreshBioToggle();
+  renderEntries();
+  resetAutoLock();
+  $("search-input").focus();
+}
+
 async function init() {
   if (!window.isSecureContext || !window.crypto?.subtle) {
     $("insecure-banner").classList.remove("hidden");
@@ -453,14 +624,17 @@ async function init() {
 
   try {
     cachedRecord = await dbGet(VAULT_KEY);
+    biometricRecord = await dbGet(BIO_KEY);
   } catch {
     cachedRecord = null;
+    biometricRecord = null;
   }
   refreshLockView();
 
   $("change-vault-btn").addEventListener("click", () => {
     $("saved-vault-info").classList.add("hidden");
     $("import-box").classList.remove("hidden");
+    $("bio-unlock-btn").classList.add("hidden");
   });
 
   $("vault-file").addEventListener("change", async (ev) => {
@@ -501,24 +675,7 @@ async function init() {
     btn.textContent = "Decrypting...";
 
     try {
-      const payload = await decryptVault(record.envelope, password);
-      if (pendingEnvelope) {
-        await dbPut(VAULT_KEY, pendingEnvelope);
-        cachedRecord = pendingEnvelope;
-        pendingEnvelope = null;
-        $("selected-file-name").textContent = "";
-      }
-
-      unlockedEntries = payload.entries || [];
-      $("master-password").value = "";
-      $("lock-view").classList.add("hidden");
-      $("vault-view").classList.remove("hidden");
-      $("exported-at").textContent = payload.exportedAt
-        ? `Exported ${new Date(payload.exportedAt).toLocaleDateString()}`
-        : "";
-      renderEntries();
-      resetAutoLock();
-      $("search-input").focus();
+      await openVaultWithPassword(record, password);
     } catch {
       errorEl.textContent = "Wrong master password or corrupted vault.";
       errorEl.classList.remove("hidden");
@@ -528,9 +685,64 @@ async function init() {
     }
   });
 
+  $("bio-unlock-btn").addEventListener("click", async () => {
+    const errorEl = $("unlock-error");
+    errorEl.classList.add("hidden");
+    if (!cachedRecord?.envelope || !biometricRecord) return;
+
+    const btn = $("bio-unlock-btn");
+    btn.disabled = true;
+    btn.textContent = "Verifying...";
+
+    try {
+      const password = await unwrapPasswordWithFingerprint(biometricRecord);
+      await openVaultWithPassword(cachedRecord, password);
+    } catch (err) {
+      errorEl.textContent =
+        err?.name === "NotAllowedError"
+          ? "Fingerprint prompt cancelled."
+          : err?.message || "Fingerprint unlock failed. Use your master password.";
+      errorEl.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Unlock with Fingerprint";
+    }
+  });
+
+  $("bio-toggle-btn").addEventListener("click", async () => {
+    if (biometricRecord) {
+      await dbDelete(BIO_KEY);
+      biometricRecord = null;
+      refreshBioToggle();
+      showToast("Fingerprint unlock disabled");
+      return;
+    }
+    if (!sessionPassword) {
+      showToast("Unlock with password first");
+      return;
+    }
+    const btn = $("bio-toggle-btn");
+    btn.disabled = true;
+    try {
+      biometricRecord = await enableFingerprint(sessionPassword);
+      refreshBioToggle();
+      showToast("Fingerprint unlock enabled");
+    } catch (err) {
+      showToast(
+        err?.name === "NotAllowedError"
+          ? "Fingerprint setup cancelled"
+          : err?.message || "Fingerprint not supported on this device"
+      );
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
   $("clear-vault-btn").addEventListener("click", async () => {
     await dbDelete(VAULT_KEY);
+    await dbDelete(BIO_KEY);
     cachedRecord = null;
+    biometricRecord = null;
     pendingEnvelope = null;
     $("selected-file-name").textContent = "";
     refreshLockView();

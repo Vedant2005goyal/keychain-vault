@@ -176,6 +176,8 @@ button {
   color: var(--text);
   border: 1px solid var(--border);
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .btn-chip {
