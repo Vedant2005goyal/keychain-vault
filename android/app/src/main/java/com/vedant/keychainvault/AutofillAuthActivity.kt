@@ -135,6 +135,7 @@ class AutofillAuthActivity : AppCompatActivity() {
                 res.onSuccess { payload ->
                     VaultSession.entries = payload.entries
                     VaultSession.exportedAt = payload.exportedAt
+                    VaultSession.masterPassword = password
                     if (!pickerOnly) {
                         val matches = VaultAutofillService.matchEntries(
                             payload.entries,
@@ -214,7 +215,7 @@ class AutofillAuthActivity : AppCompatActivity() {
         fun createIntent(context: Context, parsed: ParsedForm, pickerOnly: Boolean): Intent {
             return Intent(context, AutofillAuthActivity::class.java).apply {
                 putExtra(EXTRA_USERNAME_ID, parsed.usernameId)
-                putExtra(EXTRA_PASSWORD_ID, parsed.passwordId)
+                putExtra(EXTRA_PASSWORD_ID, parsed.primaryPasswordId)
                 putStringArrayListExtra(EXTRA_WEB_DOMAINS, ArrayList(parsed.webDomains))
                 putExtra(EXTRA_PACKAGE_NAME, parsed.packageName)
                 putExtra(EXTRA_PICKER_ONLY, pickerOnly)

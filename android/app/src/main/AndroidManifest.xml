@@ -26,6 +26,11 @@
             android:exported="false"
             android:theme="@style/Theme.KeychainVault" />
 
+        <activity
+            android:name=".SavePasswordActivity"
+            android:exported="false"
+            android:theme="@style/Theme.KeychainVault" />
+
         <service
             android:name=".VaultAutofillService"
             android:exported="true"

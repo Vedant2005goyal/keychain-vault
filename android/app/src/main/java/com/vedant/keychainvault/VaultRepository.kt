@@ -10,6 +10,8 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyStore
+import java.time.Instant
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -22,9 +24,13 @@ object VaultSession {
     @Volatile
     var exportedAt: String = ""
 
+    @Volatile
+    var masterPassword: String? = null
+
     fun clear() {
         entries = null
         exportedAt = ""
+        masterPassword = null
     }
 }
 
@@ -48,6 +54,64 @@ object VaultRepository {
             "Not a valid vault.enc file"
         }
         vaultFile(context).writeText(json, Charsets.UTF_8)
+    }
+
+    fun upsertAndPersist(
+        context: Context,
+        entry: VaultEntry,
+        masterPassword: String
+    ): List<VaultEntry> {
+        val current = VaultSession.entries ?: run {
+            val saved = readSavedVaultJson(context)
+            if (saved != null) VaultCrypto.decryptVault(saved, masterPassword).entries else emptyList()
+        }
+
+        val updated = current.toMutableList()
+        val existingIdx = updated.indexOfFirst {
+            it.id == entry.id ||
+                (entry.domain.isNotEmpty() &&
+                    it.domain.equals(entry.domain, ignoreCase = true) &&
+                    it.username.equals(entry.username, ignoreCase = true))
+        }
+        val finalEntry = if (entry.id.isBlank()) {
+            entry.copy(id = UUID.randomUUID().toString())
+        } else {
+            entry
+        }
+
+        if (existingIdx >= 0) {
+            updated[existingIdx] = finalEntry.copy(id = updated[existingIdx].id)
+        } else {
+            updated.add(finalEntry)
+        }
+
+        persistEntries(context, updated, masterPassword)
+        return updated
+    }
+
+    fun deleteAndPersist(
+        context: Context,
+        entryId: String,
+        masterPassword: String
+    ): List<VaultEntry> {
+        val current = VaultSession.entries ?: emptyList()
+        val updated = current.filterNot { it.id == entryId }
+        persistEntries(context, updated, masterPassword)
+        return updated
+    }
+
+    private fun persistEntries(
+        context: Context,
+        entries: List<VaultEntry>,
+        masterPassword: String
+    ) {
+        val now = Instant.now().toString()
+        val payload = VaultPayload(exportedAt = now, entries = entries)
+        val encrypted = VaultCrypto.encryptVault(payload, masterPassword)
+        saveVaultJson(context, encrypted)
+        VaultSession.entries = entries
+        VaultSession.exportedAt = now
+        VaultSession.masterPassword = masterPassword
     }
 
     fun clearVault(context: Context) {

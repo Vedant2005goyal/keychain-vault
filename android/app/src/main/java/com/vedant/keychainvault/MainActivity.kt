@@ -19,7 +19,9 @@ import android.view.View
 import android.view.autofill.AutofillManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -39,8 +41,9 @@ class MainActivity : AppCompatActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var totpTicker: Runnable? = null
 
-    private var sessionPassword: String? = null
     private var onlyCodes = false
+    private var sortAsc = true
+    private var selectedEntry: VaultEntry? = null
 
     private lateinit var lockView: ScrollView
     private lateinit var vaultView: LinearLayout
@@ -51,10 +54,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var lockErrorText: TextView
     private lateinit var bioUnlockBtn: Button
     private lateinit var clearVaultBtn: Button
-    private lateinit var autofillSetupBtn: Button
-    private lateinit var bioToggleBtn: Button
-    private lateinit var tabAllBtn: Button
-    private lateinit var tabCodesBtn: Button
+    private lateinit var autofillBanner: TextView
+    private lateinit var tileAll: LinearLayout
+    private lateinit var tileCodes: LinearLayout
+    private lateinit var countAll: TextView
+    private lateinit var countCodes: TextView
+    private lateinit var sortBtn: Button
     private lateinit var searchInput: EditText
     private lateinit var adapter: EntryAdapter
 
@@ -73,6 +78,21 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+    private val exportVaultLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            if (uri == null) return@registerForActivityResult
+            val json = VaultRepository.readSavedVaultJson(this) ?: return@registerForActivityResult
+            runCatching {
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                toast("Exported vault.enc")
+            }.onFailure {
+                toast("Export failed")
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -86,10 +106,12 @@ class MainActivity : AppCompatActivity() {
         lockErrorText = findViewById(R.id.lock_error_text)
         bioUnlockBtn = findViewById(R.id.bio_unlock_btn)
         clearVaultBtn = findViewById(R.id.clear_vault_btn)
-        autofillSetupBtn = findViewById(R.id.autofill_setup_btn)
-        bioToggleBtn = findViewById(R.id.bio_toggle_btn)
-        tabAllBtn = findViewById(R.id.tab_all_btn)
-        tabCodesBtn = findViewById(R.id.tab_codes_btn)
+        autofillBanner = findViewById(R.id.autofill_banner)
+        tileAll = findViewById(R.id.tile_all)
+        tileCodes = findViewById(R.id.tile_codes)
+        countAll = findViewById(R.id.count_all)
+        countCodes = findViewById(R.id.count_codes)
+        sortBtn = findViewById(R.id.sort_btn)
         searchInput = findViewById(R.id.search_input)
 
         val recycler = findViewById<RecyclerView>(R.id.vault_recycler)
@@ -100,28 +122,38 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.import_file_btn).setOnClickListener {
             pickVaultLauncher.launch(arrayOf("*/*"))
         }
-        findViewById<Button>(R.id.sync_url_btn).setOnClickListener { showSyncUrlDialog() }
+        findViewById<Button>(R.id.sync_url_btn).setOnClickListener { showSyncUrlDialog(fromUnlocked = false) }
         findViewById<Button>(R.id.unlock_btn).setOnClickListener {
             unlockVault(passwordInput.text.toString())
         }
         bioUnlockBtn.setOnClickListener { promptBioUnlock() }
         clearVaultBtn.setOnClickListener {
             VaultRepository.clearVault(this)
-            sessionPassword = null
             refreshLockUi()
             toast("Removed saved vault")
         }
 
-        autofillSetupBtn.setOnClickListener { openAutofillSettings() }
-        bioToggleBtn.setOnClickListener { toggleBiometric() }
-        findViewById<Button>(R.id.lock_btn).setOnClickListener { lockVault() }
-        findViewById<Button>(R.id.detail_back_btn).setOnClickListener { closeDetail() }
+        autofillBanner.setOnClickListener { openAutofillSettings() }
 
-        tabAllBtn.setOnClickListener {
+        findViewById<Button>(R.id.add_entry_btn).setOnClickListener {
+            startActivity(SavePasswordActivity.createIntent(this, "", "", "", "", ""))
+        }
+
+        sortBtn.setOnClickListener {
+            sortAsc = !sortAsc
+            sortBtn.text = if (sortAsc) "↑↓" else "↓↑"
+            renderVaultList()
+        }
+
+        findViewById<Button>(R.id.menu_btn).setOnClickListener { showMoreMenu(it) }
+        findViewById<Button>(R.id.detail_back_btn).setOnClickListener { closeDetail() }
+        findViewById<Button>(R.id.detail_delete_btn).setOnClickListener { confirmDeleteSelected() }
+
+        tileAll.setOnClickListener {
             onlyCodes = false
             renderVaultList()
         }
-        tabCodesBtn.setOnClickListener {
+        tileCodes.setOnClickListener {
             onlyCodes = true
             renderVaultList()
         }
@@ -155,7 +187,8 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (vaultView.visibility == View.VISIBLE) {
-            refreshTopButtons()
+            refreshAutofillBanner()
+            renderVaultList()
         }
     }
 
@@ -173,7 +206,31 @@ class MainActivity : AppCompatActivity() {
         lockErrorText.visibility = View.VISIBLE
     }
 
-    private fun showSyncUrlDialog() {
+    private fun showMoreMenu(anchor: View) {
+        val popup = PopupMenu(this, anchor)
+        val bioOn = VaultRepository.hasBiometricBinding(this)
+        val afOn = getSystemService(AutofillManager::class.java)?.hasEnabledAutofillServices() == true
+
+        popup.menu.add(0, 1, 0, if (bioOn) "Disable Fingerprint" else "Enable Fingerprint")
+        popup.menu.add(0, 2, 1, if (afOn) "Autofill: On (Help)" else "Enable Autofill")
+        popup.menu.add(0, 3, 2, "Pull from Sync URL")
+        popup.menu.add(0, 4, 3, "Export vault.enc")
+        popup.menu.add(0, 5, 4, "Lock Vault")
+
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> toggleBiometric()
+                2 -> openAutofillSettings()
+                3 -> showSyncUrlDialog(fromUnlocked = true)
+                4 -> exportVaultLauncher.launch("vault.enc")
+                5 -> lockVault()
+            }
+            true
+        }
+        popup.show()
+    }
+
+    private fun showSyncUrlDialog(fromUnlocked: Boolean) {
         val input = EditText(this).apply {
             hint = "Paste #sync URL from node sync.mjs"
             setTextColor(Color.parseColor("#F5F5F7"))
@@ -189,13 +246,20 @@ class MainActivity : AppCompatActivity() {
                     val res = runCatching {
                         val json = VaultRepository.fetchFromSyncInput(raw)
                         VaultRepository.saveVaultJson(this, json)
+                        val pwd = VaultSession.masterPassword
+                        if (fromUnlocked && pwd != null) {
+                            val payload = VaultCrypto.decryptVault(json, pwd)
+                            VaultSession.entries = payload.entries
+                            VaultSession.exportedAt = payload.exportedAt
+                        }
                     }
                     runOnUiThread {
                         res.onSuccess {
-                            refreshLockUi()
+                            if (fromUnlocked) renderVaultList() else refreshLockUi()
                             toast("Synced vault.enc from Mac")
                         }.onFailure {
-                            showLockError(it.message ?: "Sync failed")
+                            if (!fromUnlocked) showLockError(it.message ?: "Sync failed")
+                            else toast(it.message ?: "Sync failed")
                         }
                     }
                 }
@@ -217,7 +281,7 @@ class MainActivity : AppCompatActivity() {
                 res.onSuccess { payload ->
                     VaultSession.entries = payload.entries
                     VaultSession.exportedAt = payload.exportedAt
-                    sessionPassword = password
+                    VaultSession.masterPassword = password
                     passwordInput.setText("")
                     showVaultScreen()
                 }.onFailure {
@@ -256,11 +320,10 @@ class MainActivity : AppCompatActivity() {
     private fun toggleBiometric() {
         if (VaultRepository.hasBiometricBinding(this)) {
             VaultRepository.clearBiometric(this)
-            refreshTopButtons()
             toast("Fingerprint disabled")
             return
         }
-        val pwd = sessionPassword
+        val pwd = VaultSession.masterPassword
         if (pwd.isNullOrEmpty()) {
             toast("Unlock with master password first")
             return
@@ -276,10 +339,7 @@ class MainActivity : AppCompatActivity() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     val c = result.cryptoObject?.cipher ?: return
                     runCatching { VaultRepository.saveBiometricWrappedPassword(this@MainActivity, c, pwd) }
-                        .onSuccess {
-                            refreshTopButtons()
-                            toast("Fingerprint enabled")
-                        }
+                        .onSuccess { toast("Fingerprint enabled") }
                         .onFailure { toast("Failed to save fingerprint key") }
                 }
             }
@@ -298,13 +358,13 @@ class MainActivity : AppCompatActivity() {
         vaultView.visibility = View.VISIBLE
         onlyCodes = false
         searchInput.setText("")
-        refreshTopButtons()
+        refreshAutofillBanner()
         renderVaultList()
     }
 
     private fun lockVault() {
         stopTotpTicker()
-        sessionPassword = null
+        selectedEntry = null
         VaultSession.clear()
         vaultView.visibility = View.GONE
         detailView.visibility = View.GONE
@@ -312,22 +372,15 @@ class MainActivity : AppCompatActivity() {
         refreshLockUi()
     }
 
-    private fun refreshTopButtons() {
-        val bioOn = VaultRepository.hasBiometricBinding(this)
-        bioToggleBtn.text = if (bioOn) "FP: On" else "Enable FP"
-
+    private fun refreshAutofillBanner() {
         val afm = getSystemService(AutofillManager::class.java)
         val afEnabled = afm?.hasEnabledAutofillServices() == true
-        autofillSetupBtn.text = if (afEnabled) "Autofill: On" else "Enable Autofill"
-        autofillSetupBtn.setTextColor(
-            Color.parseColor(if (afEnabled) "#30D158" else "#0A84FF")
-        )
+        autofillBanner.visibility = if (afEnabled) View.GONE else View.VISIBLE
     }
 
     private fun openAutofillSettings() {
         val afm = getSystemService(AutofillManager::class.java)
-        val alreadyOn = afm?.hasEnabledAutofillServices() == true
-        if (alreadyOn) {
+        if (afm?.hasEnabledAutofillServices() == true) {
             AlertDialog.Builder(this)
                 .setTitle("Autofill is Enabled")
                 .setMessage(
@@ -339,9 +392,7 @@ class MainActivity : AppCompatActivity() {
                         "4. Force-close & reopen Chrome."
                 )
                 .setPositiveButton("OK", null)
-                .setNeutralButton("System Settings") { _, _ ->
-                    launchSystemAutofillPicker()
-                }
+                .setNeutralButton("System Settings") { _, _ -> launchSystemAutofillPicker() }
                 .show()
             return
         }
@@ -360,13 +411,13 @@ class MainActivity : AppCompatActivity() {
     private fun renderVaultList() {
         val entries = VaultSession.entries ?: return
         val codesCount = entries.count { it.otpauth.isNotBlank() }
-        tabAllBtn.text = "All (${entries.size})"
-        tabCodesBtn.text = "Codes ($codesCount)"
+        countAll.text = entries.size.toString()
+        countCodes.text = codesCount.toString()
 
         val activeTint = ColorStateList.valueOf(Color.parseColor("#0A84FF"))
         val inactiveTint = ColorStateList.valueOf(Color.parseColor("#32312F"))
-        tabAllBtn.backgroundTintList = if (!onlyCodes) activeTint else inactiveTint
-        tabCodesBtn.backgroundTintList = if (onlyCodes) activeTint else inactiveTint
+        tileAll.backgroundTintList = if (!onlyCodes) activeTint else inactiveTint
+        tileCodes.backgroundTintList = if (onlyCodes) activeTint else inactiveTint
 
         val q = searchInput.text.toString().trim().lowercase()
         val base = if (onlyCodes) entries.filter { it.otpauth.isNotBlank() } else entries
@@ -376,18 +427,25 @@ class MainActivity : AppCompatActivity() {
                 it.username.lowercase().contains(q)
         }
 
-        adapter.submit(filtered.sortedBy { VaultCrypto.formatServiceTitle(it).lowercase() })
+        val sorted = filtered.sortedWith(
+            compareBy<VaultEntry> { VaultCrypto.formatServiceTitle(it).lowercase() }
+        )
+        adapter.submit(if (sortAsc) sorted else sorted.reversed())
     }
 
     private fun openDetail(entry: VaultEntry) {
         stopTotpTicker()
+        selectedEntry = entry
         vaultView.visibility = View.GONE
         detailView.visibility = View.VISIBLE
 
-        val displayTitle = VaultCrypto.formatServiceTitle(entry)
-        val firstChar = displayTitle.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar() ?: '?'
-        findViewById<TextView>(R.id.detail_monogram).text = firstChar.toString()
-        findViewById<TextView>(R.id.detail_title).text = displayTitle
+        findViewById<Button>(R.id.detail_back_btn).text = if (onlyCodes) "‹ Codes" else "‹ All"
+        findViewById<TextView>(R.id.detail_title).text = VaultCrypto.formatServiceTitle(entry)
+        LogoLoader.bind(
+            findViewById(R.id.detail_logo),
+            findViewById(R.id.detail_monogram),
+            entry
+        )
 
         val card = findViewById<LinearLayout>(R.id.detail_card)
         card.removeAllViews()
@@ -399,23 +457,20 @@ class MainActivity : AppCompatActivity() {
         }
         if (entry.password.isNotEmpty()) {
             var shown = false
-            lateinit var valView: TextView
-            lateinit var showBtn: Button
-            valView = addKvRow(card, "Password", "••••••••••••", actionText = "Copy") {
+            val valView = addKvRow(card, "Password", "••••••••••••", actionText = "Copy") {
                 copyText(entry.password, "password")
             }
             val rowParent = valView.parent as LinearLayout
-            showBtn = Button(this).apply {
+            val showBtn = Button(this).apply {
                 text = "Show"
                 isAllCaps = false
                 textSize = 12f
                 setTextColor(Color.parseColor("#F5F5F7"))
                 background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_pill)
-                val lp = LinearLayout.LayoutParams(
+                layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     dp(30)
                 ).apply { marginEnd = dp(6) }
-                layoutParams = lp
                 setPadding(dp(10), 0, dp(10), 0)
                 setOnClickListener {
                     shown = !shown
@@ -456,8 +511,31 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun confirmDeleteSelected() {
+        val entry = selectedEntry ?: return
+        val pwd = VaultSession.masterPassword ?: return
+        AlertDialog.Builder(this)
+            .setTitle("Delete Password?")
+            .setMessage("Remove ${VaultCrypto.formatServiceTitle(entry)} from this vault?")
+            .setPositiveButton("Delete") { _, _ ->
+                bgExecutor.execute {
+                    runCatching { VaultRepository.deleteAndPersist(this, entry.id, pwd) }
+                        .onSuccess {
+                            runOnUiThread {
+                                closeDetail()
+                                renderVaultList()
+                                toast("Deleted")
+                            }
+                        }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun closeDetail() {
         stopTotpTicker()
+        selectedEntry = null
         detailView.visibility = View.GONE
         vaultView.visibility = View.VISIBLE
     }

@@ -2,8 +2,10 @@ package com.vedant.keychainvault
 
 import android.net.Uri
 import android.util.Base64
+import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
+import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.SecretKeyFactory
@@ -33,6 +35,9 @@ data class TotpResult(
 )
 
 object VaultCrypto {
+
+    private const val KDF_ITERATIONS = 600_000
+    private val secureRandom = SecureRandom()
 
     private val KNOWN_BRANDS = mapOf(
         "adobe.com" to "Adobe",
@@ -88,12 +93,7 @@ object VaultCrypto {
         val iv = Base64.decode(env.getString("iv"), Base64.DEFAULT)
         val ciphertext = Base64.decode(env.getString("data"), Base64.DEFAULT)
 
-        val spec = PBEKeySpec(masterPassword.toCharArray(), salt, iterations, 256)
-        val keyBytes = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-            .generateSecret(spec)
-            .encoded
-        spec.clearPassword()
-
+        val keyBytes = deriveAesKey(masterPassword, salt, iterations)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
         val plain = String(cipher.doFinal(ciphertext), Charsets.UTF_8)
@@ -120,6 +120,89 @@ object VaultCrypto {
             }
         }
         return VaultPayload(exportedAt, list)
+    }
+
+    fun encryptVault(payload: VaultPayload, masterPassword: String): String {
+        val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
+        val iv = ByteArray(12).also { secureRandom.nextBytes(it) }
+        val keyBytes = deriveAesKey(masterPassword, salt, KDF_ITERATIONS)
+
+        val entriesJson = JSONArray()
+        for (e in payload.entries) {
+            entriesJson.put(
+                JSONObject().apply {
+                    put("id", e.id)
+                    put("title", e.title)
+                    put("url", e.url)
+                    put("domain", e.domain)
+                    put("username", e.username)
+                    put("password", e.password)
+                    put("notes", e.notes)
+                    put("otpauth", e.otpauth)
+                }
+            )
+        }
+        val plainJson = JSONObject().apply {
+            put("v", 1)
+            put("exportedAt", payload.exportedAt)
+            put("entries", entriesJson)
+        }.toString()
+
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+        val ciphertext = cipher.doFinal(plainJson.toByteArray(Charsets.UTF_8))
+
+        return JSONObject().apply {
+            put("v", 1)
+            put("kdf", "PBKDF2-SHA256")
+            put("iterations", KDF_ITERATIONS)
+            put("salt", Base64.encodeToString(salt, Base64.NO_WRAP))
+            put("iv", Base64.encodeToString(iv, Base64.NO_WRAP))
+            put("data", Base64.encodeToString(ciphertext, Base64.NO_WRAP))
+        }.toString()
+    }
+
+    /**
+     * Generates an Apple Passwords-style strong password (xxxxxx-xxxxxx-xxxxxx)
+     * guaranteed to contain uppercase, lowercase, and digit characters.
+     */
+    fun generateStrongPassword(): String {
+        val lower = "abcdefghijkmnopqrstuvwxyz"
+        val upper = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+        val digits = "23456789"
+        val all = lower + upper + digits
+
+        val chars = MutableList(18) { all[secureRandom.nextInt(all.length)] }
+        val positions = (0 until 18).shuffled(secureRandom)
+        chars[positions[0]] = upper[secureRandom.nextInt(upper.length)]
+        chars[positions[1]] = lower[secureRandom.nextInt(lower.length)]
+        chars[positions[2]] = digits[secureRandom.nextInt(digits.length)]
+
+        return buildString {
+            chars.forEachIndexed { idx, c ->
+                if (idx == 6 || idx == 12) append('-')
+                append(c)
+            }
+        }
+    }
+
+    fun extractDomain(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return ""
+        return runCatching {
+            val withScheme = if (trimmed.contains("://")) trimmed else "https://$trimmed"
+            (Uri.parse(withScheme).host ?: trimmed).lowercase().removePrefix("www.")
+        }.getOrDefault(trimmed.lowercase())
+    }
+
+    fun getLogoHost(domain: String): String? {
+        val host = domain.trim().lowercase().removePrefix("www.")
+        if (host.isEmpty() || !host.contains('.') || host == "localhost" ||
+            Regex("^\\d+\\.\\d+\\.\\d+\\.\\d+$").matches(host)
+        ) {
+            return null
+        }
+        return PORTAL_PREFIX_REGEX.replace(host, "$1")
     }
 
     fun formatServiceTitle(entry: VaultEntry): String {
@@ -193,6 +276,17 @@ object VaultCrypto {
         repeat(digits) { mod *= 10 }
         val code = (binary % mod).toString().padStart(digits, '0')
         return TotpResult(code, remaining)
+    }
+
+    private fun deriveAesKey(password: String, salt: ByteArray, iterations: Int): ByteArray {
+        val spec = PBEKeySpec(password.toCharArray(), salt, iterations, 256)
+        return try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+                .generateSecret(spec)
+                .encoded
+        } finally {
+            spec.clearPassword()
+        }
     }
 
     private fun decodeBase32(input: String): ByteArray {

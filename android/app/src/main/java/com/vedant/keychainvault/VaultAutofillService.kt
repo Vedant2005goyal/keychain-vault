@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
 import android.service.autofill.AutofillService
 import android.service.autofill.Dataset
 import android.service.autofill.FillCallback
@@ -14,6 +16,7 @@ import android.service.autofill.FillRequest
 import android.service.autofill.FillResponse
 import android.service.autofill.InlinePresentation
 import android.service.autofill.SaveCallback
+import android.service.autofill.SaveInfo
 import android.service.autofill.SaveRequest
 import android.text.InputType
 import android.view.View
@@ -21,17 +24,26 @@ import android.view.autofill.AutofillId
 import android.view.autofill.AutofillValue
 import android.view.inputmethod.InlineSuggestionsRequest
 import android.widget.RemoteViews
+import android.widget.Toast
 import androidx.autofill.inline.UiVersions
 import androidx.autofill.inline.v1.InlineSuggestionUi
+import java.util.concurrent.Executors
 
 data class ParsedForm(
     val usernameId: AutofillId?,
-    val passwordId: AutofillId?,
+    val passwordIds: List<AutofillId>,
+    val isNewPassword: Boolean,
     val webDomains: List<String>,
-    val packageName: String
-)
+    val packageName: String,
+    val usernameValue: String = "",
+    val passwordValue: String = ""
+) {
+    val primaryPasswordId: AutofillId? get() = passwordIds.firstOrNull()
+}
 
 class VaultAutofillService : AutofillService() {
+
+    private val bgExecutor = Executors.newSingleThreadExecutor()
 
     override fun onFillRequest(
         request: FillRequest,
@@ -50,7 +62,7 @@ class VaultAutofillService : AutofillService() {
         }
 
         val parsed = parseStructure(structure)
-        val autofillIds = listOfNotNull(parsed.usernameId, parsed.passwordId).toTypedArray()
+        val autofillIds = (listOfNotNull(parsed.usernameId) + parsed.passwordIds).toTypedArray()
         if (autofillIds.isEmpty()) {
             callback.onSuccess(null)
             return
@@ -85,14 +97,46 @@ class VaultAutofillService : AutofillService() {
         val responseBuilder = FillResponse.Builder()
         var inlineIndex = 0
 
-        for (entry in matches.take(8)) {
+        val addSuggest = {
+            if (parsed.passwordIds.isNotEmpty()) {
+                val generated = VaultCrypto.generateStrongPassword()
+                val suggestPres = makePresentation(this, "Suggest Strong Password", generated)
+                val suggestInline = makeInlinePresentation(
+                    this,
+                    inlineReq,
+                    inlineIndex,
+                    "Strong Password",
+                    generated,
+                    null
+                )
+                val builder = Dataset.Builder(suggestPres)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && suggestInline != null) {
+                    builder.setInlinePresentation(suggestInline)
+                }
+                for (pid in parsed.passwordIds) {
+                    builder.setValue(pid, AutofillValue.forText(generated))
+                }
+                responseBuilder.addDataset(builder.build())
+                inlineIndex++
+            }
+        }
+
+        if (parsed.isNewPassword) {
+            addSuggest()
+        }
+
+        for (entry in matches.take(7)) {
             val title = VaultCrypto.formatServiceTitle(entry)
             val sub = entry.username.ifEmpty { entry.domain.ifEmpty { "Saved login" } }
             val inlinePres = makeInlinePresentation(this, inlineReq, inlineIndex, title, sub, null)
-            buildDataset(this, entry, parsed.usernameId, parsed.passwordId, inlinePres)?.let {
+            buildDataset(this, entry, parsed.usernameId, parsed.primaryPasswordId, inlinePres)?.let {
                 responseBuilder.addDataset(it)
                 inlineIndex++
             }
+        }
+
+        if (!parsed.isNewPassword) {
+            addSuggest()
         }
 
         val pickerIntent = AutofillAuthActivity.createIntent(this, parsed, pickerOnly = true)
@@ -104,7 +148,7 @@ class VaultAutofillService : AutofillService() {
         )
         val pickerPresentation = makePresentation(this, "Choose password…", "Search Passwords")
         val pickerInline = makeInlinePresentation(this, inlineReq, inlineIndex, "Passwords", "Search all", pickerPi)
-        val primaryId = parsed.passwordId ?: parsed.usernameId!!
+        val primaryId = parsed.primaryPasswordId ?: parsed.usernameId!!
         val pickerBuilder = Dataset.Builder(pickerPresentation)
             .setValue(primaryId, null)
             .setAuthentication(pickerPi.intentSender)
@@ -113,11 +157,86 @@ class VaultAutofillService : AutofillService() {
         }
         responseBuilder.addDataset(pickerBuilder.build())
 
+        parsed.primaryPasswordId?.let { pid ->
+            val saveBuilder = SaveInfo.Builder(SaveInfo.SAVE_DATA_TYPE_PASSWORD, arrayOf(pid))
+            if (parsed.usernameId != null) {
+                saveBuilder.setOptionalIds(arrayOf(parsed.usernameId))
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                saveBuilder.setFlags(SaveInfo.FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE)
+            }
+            responseBuilder.setSaveInfo(saveBuilder.build())
+        }
+
         callback.onSuccess(responseBuilder.build())
     }
 
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
-        callback.onSuccess()
+        val structure = request.fillContexts.lastOrNull()?.structure
+        if (structure == null) {
+            callback.onSuccess()
+            return
+        }
+
+        val parsed = parseStructure(structure)
+        val password = parsed.passwordValue
+        if (password.isBlank()) {
+            callback.onSuccess()
+            return
+        }
+
+        val domain = parsed.webDomains.firstOrNull()?.lowercase()?.removePrefix("www.") ?: ""
+        val url = if (domain.isNotEmpty()) "https://$domain" else ""
+        val rawTitle = domain.ifEmpty {
+            parsed.packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+        }
+
+        val masterPwd = VaultSession.masterPassword
+        if (masterPwd != null) {
+            val entry = VaultEntry(
+                id = "",
+                title = rawTitle.ifEmpty { "Saved Login" },
+                url = url,
+                domain = domain,
+                username = parsed.usernameValue,
+                password = password,
+                notes = "",
+                otpauth = ""
+            )
+            bgExecutor.execute {
+                runCatching { VaultRepository.upsertAndPersist(this, entry, masterPwd) }
+                    .onSuccess {
+                        Handler(Looper.getMainLooper()).post {
+                            Toast.makeText(applicationContext, "Saved to Passwords", Toast.LENGTH_SHORT).show()
+                        }
+                        callback.onSuccess()
+                    }
+                    .onFailure {
+                        callback.onFailure("Failed to encrypt vault")
+                    }
+            }
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val saveIntent = SavePasswordActivity.createIntent(
+                this,
+                title = rawTitle,
+                domain = domain,
+                url = url,
+                username = parsed.usernameValue,
+                password = password
+            )
+            val pi = PendingIntent.getActivity(
+                this,
+                1003,
+                saveIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            callback.onSuccess(pi.intentSender)
+        } else {
+            callback.onFailure("Unlock Passwords app first to save")
+        }
     }
 
     companion object {
@@ -228,7 +347,10 @@ class VaultAutofillService : AutofillService() {
 
         private fun parseStructure(structure: AssistStructure): ParsedForm {
             var usernameId: AutofillId? = null
-            var passwordId: AutofillId? = null
+            var usernameVal = ""
+            val passwordIds = mutableListOf<AutofillId>()
+            var passwordVal = ""
+            var isNewPassword = false
             val domains = linkedSetOf<String>()
 
             fun walk(node: AssistStructure.ViewNode) {
@@ -253,6 +375,7 @@ class VaultAutofillService : AutofillService() {
                         hints.any { it.contains("password") } ||
                             htmlAttrs.contains("type:password") ||
                             htmlAttrs.contains("current-password") ||
+                            htmlAttrs.contains("new-password") ||
                             (isTextClass && (variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
                                 variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
                                 variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD))
@@ -270,10 +393,25 @@ class VaultAutofillService : AutofillService() {
                             textHint.contains("userid")
                         )
 
-                    if (isPassword && passwordId == null) {
-                        passwordId = afId
+                    val fieldVal = node.autofillValue?.let {
+                        if (it.isText) it.textValue?.toString() else null
+                    } ?: node.text?.toString() ?: ""
+
+                    if (isPassword) {
+                        passwordIds.add(afId)
+                        if (passwordVal.isEmpty() && fieldVal.isNotEmpty()) {
+                            passwordVal = fieldVal
+                        }
+                        if (hints.any { it.contains("new") } ||
+                            htmlAttrs.contains("new-password") ||
+                            textHint.contains("confirm") ||
+                            textHint.contains("create")
+                        ) {
+                            isNewPassword = true
+                        }
                     } else if (isUsername && usernameId == null) {
                         usernameId = afId
+                        usernameVal = fieldVal
                     }
                 }
 
@@ -286,8 +424,18 @@ class VaultAutofillService : AutofillService() {
                 walk(structure.getWindowNodeAt(i).rootViewNode)
             }
 
+            if (passwordIds.size >= 2) isNewPassword = true
+
             val pkg = structure.activityComponent?.packageName.orEmpty()
-            return ParsedForm(usernameId, passwordId, domains.toList(), pkg)
+            return ParsedForm(
+                usernameId = usernameId,
+                passwordIds = passwordIds,
+                isNewPassword = isNewPassword,
+                webDomains = domains.toList(),
+                packageName = pkg,
+                usernameValue = usernameVal,
+                passwordValue = passwordVal
+            )
         }
     }
 }
