@@ -54,13 +54,20 @@ class MainActivity : AppCompatActivity() {
     private var detailFromHomeSearch = false
     private var sortAsc = true
     private var selectedEntry: VaultEntry? = null
+    private var passwordExpanded = false
+    private var suppressAutoLock = false
+    private var autoPromptedThisLock = false
 
     private lateinit var lockView: ScrollView
     private lateinit var homeView: LinearLayout
     private lateinit var listView: LinearLayout
     private lateinit var detailView: ScrollView
 
+    private lateinit var lockFpBadge: View
+    private lateinit var lockTitleText: TextView
     private lateinit var vaultStatusText: TextView
+    private lateinit var usePasswordBtn: Button
+    private lateinit var lockFormBox: LinearLayout
     private lateinit var passwordInput: EditText
     private lateinit var lockErrorText: TextView
     private lateinit var bioUnlockBtn: Button
@@ -172,7 +179,11 @@ class MainActivity : AppCompatActivity() {
         listView = findViewById(R.id.list_view)
         detailView = findViewById(R.id.detail_view)
 
+        lockFpBadge = findViewById(R.id.lock_fp_badge)
+        lockTitleText = findViewById(R.id.lock_title_text)
         vaultStatusText = findViewById(R.id.vault_status_text)
+        usePasswordBtn = findViewById(R.id.use_password_btn)
+        lockFormBox = findViewById(R.id.lock_form_box)
         passwordInput = findViewById(R.id.master_password_input)
         lockErrorText = findViewById(R.id.lock_error_text)
         bioUnlockBtn = findViewById(R.id.bio_unlock_btn)
@@ -199,7 +210,18 @@ class MainActivity : AppCompatActivity() {
         listAdapter = EntryAdapter { entry -> openDetail(entry, fromHomeSearch = false) }
         listRecycler.adapter = listAdapter
 
+        findViewById<View>(R.id.lock_icon_wrap).setOnClickListener {
+            if (VaultRepository.hasSavedVault(this) && VaultRepository.hasBiometricBinding(this)) {
+                promptBioUnlock()
+            }
+        }
+        usePasswordBtn.setOnClickListener {
+            passwordExpanded = true
+            refreshLockUi()
+            passwordInput.requestFocus()
+        }
         findViewById<Button>(R.id.import_file_btn).setOnClickListener {
+            suppressAutoLock = true
             pickVaultLauncher.launch(arrayOf("*/*"))
         }
         findViewById<Button>(R.id.sync_url_btn).setOnClickListener { showSyncUrlDialog(fromUnlocked = false) }
@@ -209,6 +231,7 @@ class MainActivity : AppCompatActivity() {
         bioUnlockBtn.setOnClickListener { promptBioUnlock() }
         clearVaultBtn.setOnClickListener {
             VaultRepository.clearVault(this)
+            passwordExpanded = false
             refreshLockUi()
             toast("Removed saved vault")
         }
@@ -216,6 +239,7 @@ class MainActivity : AppCompatActivity() {
         autofillBanner.setOnClickListener { openAutofillSettings() }
 
         val openAdd = View.OnClickListener {
+            suppressAutoLock = true
             startActivity(SavePasswordActivity.createIntent(this, "", "", "", "", ""))
         }
         findViewById<Button>(R.id.home_add_btn).setOnClickListener(openAdd)
@@ -284,10 +308,30 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (VaultSession.entries != null && currentScreen != Screen.LOCK) {
+        suppressAutoLock = false
+        if (currentScreen == Screen.LOCK) {
+            maybeAutoPromptFingerprint()
+        } else if (VaultSession.entries != null) {
             refreshAutofillBanner()
             if (currentScreen == Screen.HOME) renderHome()
             if (currentScreen == Screen.LIST) renderCategoryList()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations && !suppressAutoLock && currentScreen != Screen.LOCK) {
+            lockVault()
+        }
+    }
+
+    private fun maybeAutoPromptFingerprint() {
+        if (autoPromptedThisLock || passwordExpanded) return
+        val hasVault = VaultRepository.hasSavedVault(this)
+        val hasBio = hasVault && VaultRepository.hasBiometricBinding(this)
+        if (hasVault && hasBio) {
+            autoPromptedThisLock = true
+            promptBioUnlock()
         }
     }
 
@@ -302,8 +346,24 @@ class MainActivity : AppCompatActivity() {
     private fun refreshLockUi() {
         val hasVault = VaultRepository.hasSavedVault(this)
         val hasBio = hasVault && VaultRepository.hasBiometricBinding(this)
-        vaultStatusText.text = if (hasVault) "Saved vault.enc ready" else "Import vault.enc or pull from Mac"
-        bioUnlockBtn.visibility = if (hasBio) View.VISIBLE else View.GONE
+        val showMinimalBio = hasVault && hasBio && !passwordExpanded
+
+        lockFpBadge.visibility = if (hasVault && hasBio) View.VISIBLE else View.GONE
+        usePasswordBtn.visibility = if (showMinimalBio) View.VISIBLE else View.GONE
+        lockFormBox.visibility = if (showMinimalBio) View.GONE else View.VISIBLE
+
+        if (!hasVault) {
+            lockTitleText.text = "Passwords"
+            vaultStatusText.text = "Import vault.enc or pull from Mac to begin."
+        } else if (hasBio) {
+            lockTitleText.text = "Passwords Is Locked"
+            vaultStatusText.text = "Use fingerprint or enter your password to continue."
+        } else {
+            lockTitleText.text = "Passwords Is Locked"
+            vaultStatusText.text = "Enter your master password to continue."
+        }
+
+        bioUnlockBtn.visibility = if (hasBio && !showMinimalBio) View.VISIBLE else View.GONE
         clearVaultBtn.visibility = if (hasVault) View.VISIBLE else View.GONE
         lockErrorText.visibility = View.GONE
     }
@@ -329,7 +389,10 @@ class MainActivity : AppCompatActivity() {
                 1 -> toggleBiometric()
                 2 -> openAutofillSettings()
                 3 -> showSyncUrlDialog(fromUnlocked = true)
-                4 -> exportVaultLauncher.launch("vault.enc")
+                4 -> {
+                    suppressAutoLock = true
+                    exportVaultLauncher.launch("vault.enc")
+                }
                 5 -> lockVault()
             }
             true
@@ -389,12 +452,16 @@ class MainActivity : AppCompatActivity() {
                     VaultSession.entries = payload.entries
                     VaultSession.exportedAt = payload.exportedAt
                     VaultSession.masterPassword = password
+                    passwordExpanded = false
+                    autoPromptedThisLock = false
                     passwordInput.setText("")
                     homeSearchInput.setText("")
                     showScreen(Screen.HOME)
                     refreshAutofillBanner()
                     renderHome()
                 }.onFailure {
+                    passwordExpanded = true
+                    refreshLockUi()
                     showLockError("Wrong master password or corrupted vault.")
                 }
             }
@@ -415,7 +482,19 @@ class MainActivity : AppCompatActivity() {
                     val c = result.cryptoObject?.cipher ?: return
                     runCatching { VaultRepository.unwrapBiometricPassword(this@MainActivity, c) }
                         .onSuccess { unlockVault(it) }
-                        .onFailure { showLockError("Fingerprint failed; enter master password.") }
+                        .onFailure {
+                            passwordExpanded = true
+                            refreshLockUi()
+                            showLockError("Fingerprint failed; enter master password.")
+                        }
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    if (errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
+                        passwordExpanded = true
+                        refreshLockUi()
+                        passwordInput.requestFocus()
+                    }
                 }
             }
         )
@@ -465,6 +544,8 @@ class MainActivity : AppCompatActivity() {
     private fun lockVault() {
         stopTotpTicker()
         selectedEntry = null
+        passwordExpanded = false
+        autoPromptedThisLock = false
         VaultSession.clear()
         showScreen(Screen.LOCK)
         refreshLockUi()
@@ -498,6 +579,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun launchSystemAutofillPicker() {
+        suppressAutoLock = true
         val intent = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
             data = Uri.parse("package:$packageName")
         }
