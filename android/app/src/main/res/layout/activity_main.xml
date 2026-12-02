@@ -2,7 +2,7 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#1C1C1E">
+    android:background="#000000">
 
     <!-- Lock / Import View -->
     <ScrollView
@@ -27,8 +27,8 @@
                 android:padding="24dp">
 
                 <ImageView
-                    android:layout_width="68dp"
-                    android:layout_height="68dp"
+                    android:layout_width="72dp"
+                    android:layout_height="72dp"
                     android:contentDescription="@string/app_name"
                     android:src="@mipmap/ic_launcher" />
 
@@ -37,8 +37,8 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
                     android:text="Passwords"
-                    android:textColor="#F5F5F7"
-                    android:textSize="24sp"
+                    android:textColor="#FFFFFF"
+                    android:textSize="26sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -46,7 +46,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:textColor="#98989D"
+                    android:textColor="#8E8E93"
                     android:textSize="13sp" />
 
                 <LinearLayout
@@ -64,7 +64,7 @@
                         android:background="@drawable/bg_pill"
                         android:text="Pick vault.enc"
                         android:textAllCaps="false"
-                        android:textColor="#F5F5F7"
+                        android:textColor="#FFFFFF"
                         android:textSize="13sp" />
 
                     <Button
@@ -76,7 +76,7 @@
                         android:background="@drawable/bg_pill"
                         android:text="Pull Sync URL"
                         android:textAllCaps="false"
-                        android:textColor="#F5F5F7"
+                        android:textColor="#FFFFFF"
                         android:textSize="13sp" />
                 </LinearLayout>
 
@@ -89,8 +89,8 @@
                     android:hint="Master password"
                     android:inputType="textPassword"
                     android:paddingHorizontal="18dp"
-                    android:textColor="#F5F5F7"
-                    android:textColorHint="#98989D" />
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#8E8E93" />
 
                 <TextView
                     android:id="@+id/lock_error_text"
@@ -117,6 +117,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
                     android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_pill"
                     android:backgroundTint="#0A84FF"
                     android:text="Unlock"
                     android:textAllCaps="false"
@@ -137,214 +138,69 @@
         </LinearLayout>
     </ScrollView>
 
-    <!-- Unlocked List View -->
+    <!-- iPhone Passwords Home Screen -->
     <LinearLayout
-        android:id="@+id/vault_view"
+        android:id="@+id/home_view"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
         android:visibility="gone">
 
-        <!-- Header -->
+        <!-- Top Circular Actions -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="#22211F"
-            android:gravity="center_vertical"
+            android:gravity="end|center_vertical"
             android:orientation="horizontal"
             android:paddingHorizontal="16dp"
-            android:paddingTop="14dp"
-            android:paddingBottom="10dp">
-
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Passwords"
-                android:textColor="#F5F5F7"
-                android:textSize="22sp"
-                android:textStyle="bold" />
+            android:paddingTop="12dp">
 
             <Button
-                android:id="@+id/add_entry_btn"
-                android:layout_width="36dp"
+                android:id="@+id/home_add_btn"
+                android:layout_width="34dp"
                 android:layout_height="34dp"
-                android:layout_marginEnd="6dp"
-                android:background="@drawable/bg_pill"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_badge_circle"
+                android:backgroundTint="#1C1C1E"
                 android:padding="0dp"
                 android:text="+"
                 android:textColor="#0A84FF"
-                android:textSize="18sp" />
+                android:textSize="20sp" />
 
             <Button
-                android:id="@+id/sort_btn"
-                android:layout_width="40dp"
+                android:id="@+id/home_menu_btn"
+                android:layout_width="34dp"
                 android:layout_height="34dp"
-                android:layout_marginEnd="6dp"
-                android:background="@drawable/bg_pill"
-                android:padding="0dp"
-                android:text="↑↓"
-                android:textColor="#F5F5F7"
-                android:textSize="13sp" />
-
-            <Button
-                android:id="@+id/menu_btn"
-                android:layout_width="38dp"
-                android:layout_height="34dp"
-                android:background="@drawable/bg_pill"
+                android:background="@drawable/bg_badge_circle"
+                android:backgroundTint="#1C1C1E"
                 android:padding="0dp"
                 android:text="⋯"
-                android:textColor="#F5F5F7"
+                android:textColor="#0A84FF"
                 android:textSize="16sp" />
         </LinearLayout>
 
-        <!-- Category Tiles (Screenshot 1) -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:background="#22211F"
-            android:orientation="horizontal"
-            android:paddingHorizontal="16dp"
-            android:paddingBottom="12dp">
-
-            <LinearLayout
-                android:id="@+id/tile_all"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="6dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_tile"
-                android:backgroundTint="#0A84FF"
-                android:clickable="true"
-                android:focusable="true"
-                android:orientation="vertical"
-                android:padding="12dp">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <FrameLayout
-                        android:id="@+id/badge_all"
-                        android:layout_width="28dp"
-                        android:layout_height="28dp"
-                        android:background="@drawable/bg_badge_circle">
-
-                        <ImageView
-                            android:layout_width="16dp"
-                            android:layout_height="16dp"
-                            android:layout_gravity="center"
-                            android:contentDescription="@null"
-                            android:src="@drawable/ic_key" />
-                    </FrameLayout>
-
-                    <TextView
-                        android:id="@+id/count_all"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:gravity="end"
-                        android:text="0"
-                        android:textColor="#FFFFFF"
-                        android:textSize="18sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="All"
-                    android:textColor="#FFFFFF"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/tile_codes"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_tile"
-                android:clickable="true"
-                android:focusable="true"
-                android:orientation="vertical"
-                android:padding="12dp">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <FrameLayout
-                        android:id="@+id/badge_codes"
-                        android:layout_width="28dp"
-                        android:layout_height="28dp"
-                        android:background="@drawable/bg_badge_circle"
-                        android:backgroundTint="#F5B800">
-
-                        <ImageView
-                            android:layout_width="16dp"
-                            android:layout_height="16dp"
-                            android:layout_gravity="center"
-                            android:contentDescription="@null"
-                            android:src="@drawable/ic_lock_code" />
-                    </FrameLayout>
-
-                    <TextView
-                        android:id="@+id/count_codes"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:gravity="end"
-                        android:text="0"
-                        android:textColor="#F5F5F7"
-                        android:textSize="18sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="Codes"
-                    android:textColor="#F5F5F7"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <!-- Autofill Setup Banner (shown only when system Autofill is off) -->
+        <!-- Large iOS Title -->
         <TextView
-            android:id="@+id/autofill_banner"
-            android:layout_width="match_parent"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginHorizontal="16dp"
-            android:layout_marginTop="10dp"
-            android:background="@drawable/bg_pill"
-            android:gravity="center"
-            android:paddingHorizontal="14dp"
-            android:paddingVertical="9dp"
-            android:text="System Autofill is off — Tap to enable"
-            android:textColor="#0A84FF"
-            android:textSize="13sp"
-            android:visibility="gone" />
+            android:paddingHorizontal="16dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="10dp"
+            android:text="Passwords"
+            android:textColor="#FFFFFF"
+            android:textSize="34sp"
+            android:textStyle="bold" />
 
-        <!-- Search Pill -->
+        <!-- iOS Search Field -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="40dp"
             android:layout_marginHorizontal="16dp"
-            android:layout_marginTop="10dp"
-            android:layout_marginBottom="6dp"
-            android:background="@drawable/bg_pill"
+            android:layout_marginBottom="12dp"
+            android:background="@drawable/bg_ios_search"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="14dp">
+            android:paddingHorizontal="12dp">
 
             <ImageView
                 android:layout_width="18dp"
@@ -353,7 +209,7 @@
                 android:src="@drawable/ic_search" />
 
             <EditText
-                android:id="@+id/search_input"
+                android:id="@+id/home_search_input"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_marginStart="8dp"
@@ -361,24 +217,342 @@
                 android:background="@android:color/transparent"
                 android:hint="Search"
                 android:inputType="text"
-                android:textColor="#F5F5F7"
-                android:textColorHint="#98989D"
-                android:textSize="15sp" />
+                android:textColor="#FFFFFF"
+                android:textColorHint="#8E8E93"
+                android:textSize="16sp" />
+        </LinearLayout>
+
+        <!-- Autofill Setup Banner (shown only when off) -->
+        <TextView
+            android:id="@+id/autofill_banner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="16dp"
+            android:layout_marginBottom="12dp"
+            android:background="@drawable/bg_tile"
+            android:gravity="center"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="10dp"
+            android:text="System Autofill is off — Tap to enable"
+            android:textColor="#0A84FF"
+            android:textSize="13sp"
+            android:visibility="gone" />
+
+        <!-- 2-Column iPhone Category Grid -->
+        <LinearLayout
+            android:id="@+id/home_tiles_box"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingHorizontal="16dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <!-- All Card -->
+                <LinearLayout
+                    android:id="@+id/tile_all"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_tile"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <FrameLayout
+                            android:layout_width="32dp"
+                            android:layout_height="32dp"
+                            android:background="@drawable/bg_badge_circle"
+                            android:backgroundTint="#0A84FF">
+
+                            <ImageView
+                                android:layout_width="18dp"
+                                android:layout_height="18dp"
+                                android:layout_gravity="center"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_key" />
+                        </FrameLayout>
+
+                        <TextView
+                            android:id="@+id/count_all"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:gravity="end"
+                            android:text="0"
+                            android:textColor="#FFFFFF"
+                            android:textSize="22sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="All"
+                        android:textColor="#FFFFFF"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Codes Card -->
+                <LinearLayout
+                    android:id="@+id/tile_codes"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_tile"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <FrameLayout
+                            android:layout_width="32dp"
+                            android:layout_height="32dp"
+                            android:background="@drawable/bg_badge_circle"
+                            android:backgroundTint="#FFD60A">
+
+                            <ImageView
+                                android:layout_width="18dp"
+                                android:layout_height="18dp"
+                                android:layout_gravity="center"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_lock_code" />
+                        </FrameLayout>
+
+                        <TextView
+                            android:id="@+id/count_codes"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:gravity="end"
+                            android:text="0"
+                            android:textColor="#FFFFFF"
+                            android:textSize="22sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="Codes"
+                        android:textColor="#FFFFFF"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:orientation="horizontal">
+
+                <!-- Security Card -->
+                <LinearLayout
+                    android:id="@+id/tile_security"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_tile"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <FrameLayout
+                            android:layout_width="32dp"
+                            android:layout_height="32dp"
+                            android:background="@drawable/bg_badge_circle"
+                            android:backgroundTint="#FF453A">
+
+                            <ImageView
+                                android:layout_width="18dp"
+                                android:layout_height="18dp"
+                                android:layout_gravity="center"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_security" />
+                        </FrameLayout>
+
+                        <TextView
+                            android:id="@+id/count_security"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:gravity="end"
+                            android:text="0"
+                            android:textColor="#FFFFFF"
+                            android:textSize="22sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="Security"
+                        android:textColor="#FFFFFF"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="0dp"
+                    android:layout_height="1dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Home Search Results -->
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/home_search_recycler"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:paddingHorizontal="16dp"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <!-- iPhone Category List Screen -->
+    <LinearLayout
+        android:id="@+id/list_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="12dp"
+            android:paddingTop="10dp">
+
+            <Button
+                android:id="@+id/list_back_btn"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:background="@android:color/transparent"
+                android:text="‹ Passwords"
+                android:textAllCaps="false"
+                android:textColor="#0A84FF"
+                android:textSize="16sp" />
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <Button
+                android:id="@+id/sort_btn"
+                android:layout_width="36dp"
+                android:layout_height="34dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_badge_circle"
+                android:backgroundTint="#1C1C1E"
+                android:padding="0dp"
+                android:text="↑↓"
+                android:textColor="#0A84FF"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/list_add_btn"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="@drawable/bg_badge_circle"
+                android:backgroundTint="#1C1C1E"
+                android:padding="0dp"
+                android:text="+"
+                android:textColor="#0A84FF"
+                android:textSize="20sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/list_large_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingHorizontal="16dp"
+            android:paddingBottom="10dp"
+            android:text="All"
+            android:textColor="#FFFFFF"
+            android:textSize="32sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:layout_marginHorizontal="16dp"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/bg_ios_search"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="12dp">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_search" />
+
+            <EditText
+                android:id="@+id/list_search_input"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:background="@android:color/transparent"
+                android:hint="Search"
+                android:inputType="text"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#8E8E93"
+                android:textSize="16sp" />
         </LinearLayout>
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/vault_recycler"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1" />
+            android:layout_weight="1"
+            android:clipToPadding="false"
+            android:paddingHorizontal="16dp"
+            android:paddingBottom="24dp" />
     </LinearLayout>
 
-    <!-- Detail View (Screenshot 3) -->
+    <!-- iPhone Detail View (Screenshot 3) -->
     <ScrollView
         android:id="@+id/detail_view"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#1C1C1E"
+        android:background="#000000"
         android:visibility="gone">
 
         <LinearLayout
@@ -398,8 +572,8 @@
                 android:textSize="16sp" />
 
             <FrameLayout
-                android:layout_width="60dp"
-                android:layout_height="60dp"
+                android:layout_width="64dp"
+                android:layout_height="64dp"
                 android:layout_gravity="center_horizontal"
                 android:layout_marginTop="8dp"
                 android:background="@drawable/bg_monogram">
@@ -410,7 +584,7 @@
                     android:layout_height="match_parent"
                     android:gravity="center"
                     android:textColor="#FFFFFF"
-                    android:textSize="24sp"
+                    android:textSize="26sp"
                     android:textStyle="bold" />
 
                 <ImageView
@@ -419,7 +593,7 @@
                     android:layout_height="match_parent"
                     android:background="@drawable/bg_tile"
                     android:contentDescription="@null"
-                    android:padding="8dp"
+                    android:padding="10dp"
                     android:scaleType="fitCenter"
                     android:visibility="gone" />
             </FrameLayout>
@@ -430,8 +604,8 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
                 android:gravity="center"
-                android:textColor="#F5F5F7"
-                android:textSize="21sp"
+                android:textColor="#FFFFFF"
+                android:textSize="22sp"
                 android:textStyle="bold" />
 
             <LinearLayout
@@ -442,18 +616,18 @@
                 android:background="@drawable/bg_card"
                 android:orientation="vertical"
                 android:paddingHorizontal="16dp"
-                android:paddingVertical="6dp" />
+                android:paddingVertical="4dp" />
 
             <Button
                 android:id="@+id/detail_delete_btn"
                 android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:layout_marginTop="16dp"
+                android:layout_height="46dp"
+                android:layout_marginTop="18dp"
                 android:background="@drawable/bg_card"
                 android:text="Delete Password"
                 android:textAllCaps="false"
                 android:textColor="#FF453A"
-                android:textSize="14sp" />
+                android:textSize="15sp" />
         </LinearLayout>
     </ScrollView>
 </FrameLayout>

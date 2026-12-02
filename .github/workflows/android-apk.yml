@@ -24,20 +24,33 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Build Debug APK
+      - name: Decode Signing Keystore
+        env:
+          SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+        run: echo "$SIGNING_KEYSTORE_B64" | base64 -d > "${{ runner.temp }}/release.p12"
+
+      - name: Build Signed Release APK
         working-directory: android
-        run: gradle assembleDebug --no-daemon
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          SIGNING_KEYSTORE_PATH: ${{ runner.temp }}/release.p12
+          SIGNING_STORE_PASS: ${{ secrets.SIGNING_STORE_PASS }}
+          SIGNING_KEY_PASS: ${{ secrets.SIGNING_KEY_PASS }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+        run: |
+          gradle assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "${{ runner.temp }}/Passwords.apk"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: KeychainVault-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: Passwords-APK
+          path: ${{ runner.temp }}/Passwords.apk
 
       - name: Publish APK Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes 2>/dev/null || true
-          gh release create latest android/app/build/outputs/apk/debug/app-debug.apk \
+          gh release create latest "${{ runner.temp }}/Passwords.apk" \
             --title "Latest APK" \
-            --notes "Latest Android Autofill build (${{ github.sha }})"
+            --notes "Signed Android build (${{ github.sha }})"

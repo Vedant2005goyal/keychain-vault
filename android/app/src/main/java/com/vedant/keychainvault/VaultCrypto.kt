@@ -278,6 +278,16 @@ object VaultCrypto {
         return TotpResult(code, remaining)
     }
 
+    fun securityReason(entry: VaultEntry, allEntries: List<VaultEntry>): String? {
+        if (entry.password.isEmpty()) return null
+        val reusedCount = allEntries.count { it.password == entry.password }
+        return when {
+            entry.password.length < 8 -> "Weak password (short)"
+            reusedCount > 1 -> "Reused on $reusedCount accounts"
+            else -> null
+        }
+    }
+
     private fun deriveAesKey(password: String, salt: ByteArray, iterations: Int): ByteArray {
         val spec = PBEKeySpec(password.toCharArray(), salt, iterations, 256)
         return try {

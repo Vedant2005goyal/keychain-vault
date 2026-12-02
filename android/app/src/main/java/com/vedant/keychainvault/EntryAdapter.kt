@@ -81,34 +81,111 @@ object LogoLoader {
     }
 }
 
+sealed interface ListRow {
+    data class Header(val title: String) : ListRow
+    data class Item(
+        val entry: VaultEntry,
+        val subtitle: String,
+        val bgRes: Int,
+        val showDivider: Boolean
+    ) : ListRow
+}
+
 class EntryAdapter(
     private val onSelect: (VaultEntry) -> Unit
-) : RecyclerView.Adapter<EntryAdapter.Holder>() {
+) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
-    private var items: List<VaultEntry> = emptyList()
+    private var rows: List<ListRow> = emptyList()
 
     fun submit(list: List<VaultEntry>) {
-        items = list
+        rows = list.mapIndexed { idx, entry ->
+            val bg = when {
+                list.size == 1 -> R.drawable.bg_ios_row_single
+                idx == 0 -> R.drawable.bg_ios_row_top
+                idx == list.lastIndex -> R.drawable.bg_ios_row_bottom
+                else -> R.drawable.bg_ios_row_mid
+            }
+            ListRow.Item(
+                entry = entry,
+                subtitle = entry.username.ifEmpty { entry.domain.ifEmpty { "No username" } },
+                bgRes = bg,
+                showDivider = idx < list.lastIndex
+            )
+        }
         notifyDataSetChanged()
     }
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
-        val view = LayoutInflater.from(parent.context)
-            .inflate(R.layout.item_vault_entry, parent, false)
-        return Holder(view)
+    fun submitGrouped(list: List<VaultEntry>, allEntries: List<VaultEntry>, showSecurityReason: Boolean) {
+        if (list.isEmpty()) {
+            rows = emptyList()
+            notifyDataSetChanged()
+            return
+        }
+
+        val grouped = linkedMapOf<String, MutableList<VaultEntry>>()
+        for (entry in list) {
+            val title = VaultCrypto.formatServiceTitle(entry)
+            val ch = title.firstOrNull()?.uppercaseChar()
+            val key = if (ch != null && ch in 'A'..'Z') ch.toString() else "#"
+            grouped.getOrPut(key) { mutableListOf() }.add(entry)
+        }
+
+        val out = mutableListOf<ListRow>()
+        for ((section, items) in grouped) {
+            out.add(ListRow.Header(section))
+            items.forEachIndexed { idx, entry ->
+                val bg = when {
+                    items.size == 1 -> R.drawable.bg_ios_row_single
+                    idx == 0 -> R.drawable.bg_ios_row_top
+                    idx == items.lastIndex -> R.drawable.bg_ios_row_bottom
+                    else -> R.drawable.bg_ios_row_mid
+                }
+                val baseSub = entry.username.ifEmpty { entry.domain.ifEmpty { "No username" } }
+                val sec = if (showSecurityReason) VaultCrypto.securityReason(entry, allEntries) else null
+                val sub = if (sec != null) "$baseSub · $sec" else baseSub
+                out.add(ListRow.Item(entry, sub, bg, idx < items.lastIndex))
+            }
+        }
+        rows = out
+        notifyDataSetChanged()
     }
 
-    override fun getItemCount(): Int = items.size
+    override fun getItemViewType(position: Int): Int =
+        if (rows[position] is ListRow.Header) 0 else 1
 
-    override fun onBindViewHolder(holder: Holder, position: Int) {
-        val entry = items[position]
-        holder.title.text = VaultCrypto.formatServiceTitle(entry)
-        holder.sub.text = entry.username.ifEmpty { entry.domain.ifEmpty { "No username" } }
-        LogoLoader.bind(holder.logo, holder.monogram, entry)
-        holder.itemView.setOnClickListener { onSelect(entry) }
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+        val inflater = LayoutInflater.from(parent.context)
+        return if (viewType == 0) {
+            HeaderHolder(inflater.inflate(R.layout.item_section_header, parent, false))
+        } else {
+            ItemHolder(inflater.inflate(R.layout.item_vault_entry, parent, false))
+        }
     }
 
-    class Holder(view: View) : RecyclerView.ViewHolder(view) {
+    override fun getItemCount(): Int = rows.size
+
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+        when (val row = rows[position]) {
+            is ListRow.Header -> (holder as HeaderHolder).title.text = row.title
+            is ListRow.Item -> {
+                val h = holder as ItemHolder
+                h.container.setBackgroundResource(row.bgRes)
+                h.divider.visibility = if (row.showDivider) View.VISIBLE else View.GONE
+                h.title.text = VaultCrypto.formatServiceTitle(row.entry)
+                h.sub.text = row.subtitle
+                LogoLoader.bind(h.logo, h.monogram, row.entry)
+                h.container.setOnClickListener { onSelect(row.entry) }
+            }
+        }
+    }
+
+    class HeaderHolder(view: View) : RecyclerView.ViewHolder(view) {
+        val title: TextView = view.findViewById(R.id.section_header_text)
+    }
+
+    class ItemHolder(view: View) : RecyclerView.ViewHolder(view) {
+        val container: View = view.findViewById(R.id.row_container)
+        val divider: View = view.findViewById(R.id.row_divider)
         val monogram: TextView = view.findViewById(R.id.row_monogram)
         val logo: ImageView = view.findViewById(R.id.row_logo)
         val title: TextView = view.findViewById(R.id.row_title)

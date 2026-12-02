@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
@@ -19,7 +18,6 @@ import android.view.View
 import android.view.autofill.AutofillManager
 import android.widget.Button
 import android.widget.EditText
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
@@ -37,16 +35,29 @@ import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
+    private enum class Category(val label: String) {
+        ALL("All"),
+        CODES("Codes"),
+        SECURITY("Security")
+    }
+
+    private enum class Screen {
+        LOCK, HOME, LIST, DETAIL
+    }
+
     private val bgExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var totpTicker: Runnable? = null
 
-    private var onlyCodes = false
+    private var currentScreen = Screen.LOCK
+    private var activeCategory = Category.ALL
+    private var detailFromHomeSearch = false
     private var sortAsc = true
     private var selectedEntry: VaultEntry? = null
 
     private lateinit var lockView: ScrollView
-    private lateinit var vaultView: LinearLayout
+    private lateinit var homeView: LinearLayout
+    private lateinit var listView: LinearLayout
     private lateinit var detailView: ScrollView
 
     private lateinit var vaultStatusText: TextView
@@ -54,14 +65,21 @@ class MainActivity : AppCompatActivity() {
     private lateinit var lockErrorText: TextView
     private lateinit var bioUnlockBtn: Button
     private lateinit var clearVaultBtn: Button
+
     private lateinit var autofillBanner: TextView
-    private lateinit var tileAll: LinearLayout
-    private lateinit var tileCodes: LinearLayout
+    private lateinit var homeTilesBox: LinearLayout
+    private lateinit var homeSearchInput: EditText
+    private lateinit var homeSearchRecycler: RecyclerView
     private lateinit var countAll: TextView
     private lateinit var countCodes: TextView
+    private lateinit var countSecurity: TextView
+
+    private lateinit var listLargeTitle: TextView
+    private lateinit var listSearchInput: EditText
     private lateinit var sortBtn: Button
-    private lateinit var searchInput: EditText
-    private lateinit var adapter: EntryAdapter
+
+    private lateinit var homeAdapter: EntryAdapter
+    private lateinit var listAdapter: EntryAdapter
 
     private val pickVaultLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -98,7 +116,8 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         lockView = findViewById(R.id.lock_view)
-        vaultView = findViewById(R.id.vault_view)
+        homeView = findViewById(R.id.home_view)
+        listView = findViewById(R.id.list_view)
         detailView = findViewById(R.id.detail_view)
 
         vaultStatusText = findViewById(R.id.vault_status_text)
@@ -106,18 +125,27 @@ class MainActivity : AppCompatActivity() {
         lockErrorText = findViewById(R.id.lock_error_text)
         bioUnlockBtn = findViewById(R.id.bio_unlock_btn)
         clearVaultBtn = findViewById(R.id.clear_vault_btn)
+
         autofillBanner = findViewById(R.id.autofill_banner)
-        tileAll = findViewById(R.id.tile_all)
-        tileCodes = findViewById(R.id.tile_codes)
+        homeTilesBox = findViewById(R.id.home_tiles_box)
+        homeSearchInput = findViewById(R.id.home_search_input)
+        homeSearchRecycler = findViewById(R.id.home_search_recycler)
         countAll = findViewById(R.id.count_all)
         countCodes = findViewById(R.id.count_codes)
-        sortBtn = findViewById(R.id.sort_btn)
-        searchInput = findViewById(R.id.search_input)
+        countSecurity = findViewById(R.id.count_security)
 
-        val recycler = findViewById<RecyclerView>(R.id.vault_recycler)
-        recycler.layoutManager = LinearLayoutManager(this)
-        adapter = EntryAdapter { entry -> openDetail(entry) }
-        recycler.adapter = adapter
+        listLargeTitle = findViewById(R.id.list_large_title)
+        listSearchInput = findViewById(R.id.list_search_input)
+        sortBtn = findViewById(R.id.sort_btn)
+
+        homeSearchRecycler.layoutManager = LinearLayoutManager(this)
+        homeAdapter = EntryAdapter { entry -> openDetail(entry, fromHomeSearch = true) }
+        homeSearchRecycler.adapter = homeAdapter
+
+        val listRecycler = findViewById<RecyclerView>(R.id.vault_recycler)
+        listRecycler.layoutManager = LinearLayoutManager(this)
+        listAdapter = EntryAdapter { entry -> openDetail(entry, fromHomeSearch = false) }
+        listRecycler.adapter = listAdapter
 
         findViewById<Button>(R.id.import_file_btn).setOnClickListener {
             pickVaultLauncher.launch(arrayOf("*/*"))
@@ -135,61 +163,88 @@ class MainActivity : AppCompatActivity() {
 
         autofillBanner.setOnClickListener { openAutofillSettings() }
 
-        findViewById<Button>(R.id.add_entry_btn).setOnClickListener {
+        val openAdd = View.OnClickListener {
             startActivity(SavePasswordActivity.createIntent(this, "", "", "", "", ""))
         }
+        findViewById<Button>(R.id.home_add_btn).setOnClickListener(openAdd)
+        findViewById<Button>(R.id.list_add_btn).setOnClickListener(openAdd)
+        findViewById<Button>(R.id.home_menu_btn).setOnClickListener { showMoreMenu(it) }
+
+        findViewById<LinearLayout>(R.id.tile_all).setOnClickListener { openCategory(Category.ALL) }
+        findViewById<LinearLayout>(R.id.tile_codes).setOnClickListener { openCategory(Category.CODES) }
+        findViewById<LinearLayout>(R.id.tile_security).setOnClickListener { openCategory(Category.SECURITY) }
+
+        findViewById<Button>(R.id.list_back_btn).setOnClickListener { showScreen(Screen.HOME) }
+        findViewById<Button>(R.id.detail_back_btn).setOnClickListener {
+            stopTotpTicker()
+            selectedEntry = null
+            showScreen(if (detailFromHomeSearch) Screen.HOME else Screen.LIST)
+        }
+        findViewById<Button>(R.id.detail_delete_btn).setOnClickListener { confirmDeleteSelected() }
 
         sortBtn.setOnClickListener {
             sortAsc = !sortAsc
             sortBtn.text = if (sortAsc) "↑↓" else "↓↑"
-            renderVaultList()
+            renderCategoryList()
         }
 
-        findViewById<Button>(R.id.menu_btn).setOnClickListener { showMoreMenu(it) }
-        findViewById<Button>(R.id.detail_back_btn).setOnClickListener { closeDetail() }
-        findViewById<Button>(R.id.detail_delete_btn).setOnClickListener { confirmDeleteSelected() }
-
-        tileAll.setOnClickListener {
-            onlyCodes = false
-            renderVaultList()
-        }
-        tileCodes.setOnClickListener {
-            onlyCodes = true
-            renderVaultList()
-        }
-
-        searchInput.addTextChangedListener(object : TextWatcher {
+        homeSearchInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                renderVaultList()
+                renderHome()
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        listSearchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                renderCategoryList()
             }
             override fun afterTextChanged(s: Editable?) {}
         })
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (detailView.visibility == View.VISIBLE) {
-                    closeDetail()
-                } else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
+                when (currentScreen) {
+                    Screen.DETAIL -> {
+                        stopTotpTicker()
+                        selectedEntry = null
+                        showScreen(if (detailFromHomeSearch) Screen.HOME else Screen.LIST)
+                    }
+                    Screen.LIST -> showScreen(Screen.HOME)
+                    else -> {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                    }
                 }
             }
         })
 
         if (VaultSession.entries != null) {
-            showVaultScreen()
+            showScreen(Screen.HOME)
+            renderHome()
         } else {
+            showScreen(Screen.LOCK)
             refreshLockUi()
         }
     }
 
     override fun onResume() {
         super.onResume()
-        if (vaultView.visibility == View.VISIBLE) {
+        if (VaultSession.entries != null && currentScreen != Screen.LOCK) {
             refreshAutofillBanner()
-            renderVaultList()
+            if (currentScreen == Screen.HOME) renderHome()
+            if (currentScreen == Screen.LIST) renderCategoryList()
         }
+    }
+
+    private fun showScreen(screen: Screen) {
+        currentScreen = screen
+        lockView.visibility = if (screen == Screen.LOCK) View.VISIBLE else View.GONE
+        homeView.visibility = if (screen == Screen.HOME) View.VISIBLE else View.GONE
+        listView.visibility = if (screen == Screen.LIST) View.VISIBLE else View.GONE
+        detailView.visibility = if (screen == Screen.DETAIL) View.VISIBLE else View.GONE
     }
 
     private fun refreshLockUi() {
@@ -233,8 +288,8 @@ class MainActivity : AppCompatActivity() {
     private fun showSyncUrlDialog(fromUnlocked: Boolean) {
         val input = EditText(this).apply {
             hint = "Paste #sync URL from node sync.mjs"
-            setTextColor(Color.parseColor("#F5F5F7"))
-            setHintTextColor(Color.parseColor("#98989D"))
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#8E8E93"))
         }
         AlertDialog.Builder(this)
             .setTitle("Pull from Mac")
@@ -255,7 +310,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     runOnUiThread {
                         res.onSuccess {
-                            if (fromUnlocked) renderVaultList() else refreshLockUi()
+                            if (fromUnlocked) renderHome() else refreshLockUi()
                             toast("Synced vault.enc from Mac")
                         }.onFailure {
                             if (!fromUnlocked) showLockError(it.message ?: "Sync failed")
@@ -283,7 +338,10 @@ class MainActivity : AppCompatActivity() {
                     VaultSession.exportedAt = payload.exportedAt
                     VaultSession.masterPassword = password
                     passwordInput.setText("")
-                    showVaultScreen()
+                    homeSearchInput.setText("")
+                    showScreen(Screen.HOME)
+                    refreshAutofillBanner()
+                    renderHome()
                 }.onFailure {
                     showLockError("Wrong master password or corrupted vault.")
                 }
@@ -352,23 +410,11 @@ class MainActivity : AppCompatActivity() {
         prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
     }
 
-    private fun showVaultScreen() {
-        lockView.visibility = View.GONE
-        detailView.visibility = View.GONE
-        vaultView.visibility = View.VISIBLE
-        onlyCodes = false
-        searchInput.setText("")
-        refreshAutofillBanner()
-        renderVaultList()
-    }
-
     private fun lockVault() {
         stopTotpTicker()
         selectedEntry = null
         VaultSession.clear()
-        vaultView.visibility = View.GONE
-        detailView.visibility = View.GONE
-        lockView.visibility = View.VISIBLE
+        showScreen(Screen.LOCK)
         refreshLockUi()
     }
 
@@ -408,19 +454,47 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderVaultList() {
+    private fun renderHome() {
         val entries = VaultSession.entries ?: return
         val codesCount = entries.count { it.otpauth.isNotBlank() }
+        val securityCount = entries.count { VaultCrypto.securityReason(it, entries) != null }
+
         countAll.text = entries.size.toString()
         countCodes.text = codesCount.toString()
+        countSecurity.text = securityCount.toString()
 
-        val activeTint = ColorStateList.valueOf(Color.parseColor("#0A84FF"))
-        val inactiveTint = ColorStateList.valueOf(Color.parseColor("#32312F"))
-        tileAll.backgroundTintList = if (!onlyCodes) activeTint else inactiveTint
-        tileCodes.backgroundTintList = if (onlyCodes) activeTint else inactiveTint
+        val q = homeSearchInput.text.toString().trim().lowercase()
+        if (q.isEmpty()) {
+            homeTilesBox.visibility = View.VISIBLE
+            homeSearchRecycler.visibility = View.GONE
+        } else {
+            homeTilesBox.visibility = View.GONE
+            homeSearchRecycler.visibility = View.VISIBLE
+            val filtered = entries.filter {
+                VaultCrypto.formatServiceTitle(it).lowercase().contains(q) ||
+                    it.domain.lowercase().contains(q) ||
+                    it.username.lowercase().contains(q)
+            }.sortedBy { VaultCrypto.formatServiceTitle(it).lowercase() }
+            homeAdapter.submitGrouped(filtered, entries, showSecurityReason = false)
+        }
+    }
 
-        val q = searchInput.text.toString().trim().lowercase()
-        val base = if (onlyCodes) entries.filter { it.otpauth.isNotBlank() } else entries
+    private fun openCategory(category: Category) {
+        activeCategory = category
+        listLargeTitle.text = category.label
+        listSearchInput.setText("")
+        showScreen(Screen.LIST)
+        renderCategoryList()
+    }
+
+    private fun renderCategoryList() {
+        val entries = VaultSession.entries ?: return
+        val base = when (activeCategory) {
+            Category.ALL -> entries
+            Category.CODES -> entries.filter { it.otpauth.isNotBlank() }
+            Category.SECURITY -> entries.filter { VaultCrypto.securityReason(it, entries) != null }
+        }
+        val q = listSearchInput.text.toString().trim().lowercase()
         val filtered = if (q.isEmpty()) base else base.filter {
             VaultCrypto.formatServiceTitle(it).lowercase().contains(q) ||
                 it.domain.lowercase().contains(q) ||
@@ -430,16 +504,22 @@ class MainActivity : AppCompatActivity() {
         val sorted = filtered.sortedWith(
             compareBy<VaultEntry> { VaultCrypto.formatServiceTitle(it).lowercase() }
         )
-        adapter.submit(if (sortAsc) sorted else sorted.reversed())
+        val ordered = if (sortAsc) sorted else sorted.reversed()
+        listAdapter.submitGrouped(
+            ordered,
+            entries,
+            showSecurityReason = activeCategory == Category.SECURITY
+        )
     }
 
-    private fun openDetail(entry: VaultEntry) {
+    private fun openDetail(entry: VaultEntry, fromHomeSearch: Boolean) {
         stopTotpTicker()
         selectedEntry = entry
-        vaultView.visibility = View.GONE
-        detailView.visibility = View.VISIBLE
+        detailFromHomeSearch = fromHomeSearch
+        showScreen(Screen.DETAIL)
 
-        findViewById<Button>(R.id.detail_back_btn).text = if (onlyCodes) "‹ Codes" else "‹ All"
+        findViewById<Button>(R.id.detail_back_btn).text =
+            if (fromHomeSearch) "‹ Passwords" else "‹ ${activeCategory.label}"
         findViewById<TextView>(R.id.detail_title).text = VaultCrypto.formatServiceTitle(entry)
         LogoLoader.bind(
             findViewById(R.id.detail_logo),
@@ -465,7 +545,7 @@ class MainActivity : AppCompatActivity() {
                 text = "Show"
                 isAllCaps = false
                 textSize = 12f
-                setTextColor(Color.parseColor("#F5F5F7"))
+                setTextColor(Color.WHITE)
                 background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_pill)
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -504,7 +584,12 @@ class MainActivity : AppCompatActivity() {
             mainHandler.post(runnable)
         }
         if (entry.domain.isNotEmpty() || entry.url.isNotEmpty()) {
-            addKvRow(card, "Website", entry.domain.ifEmpty { entry.url })
+            val websiteText = entry.domain.ifEmpty { entry.url }
+            val urlNode = addKvRow(card, "Website", websiteText) {
+                val targetUrl = entry.url.ifEmpty { "https://$websiteText" }
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl))) }
+            }
+            urlNode.setTextColor(Color.parseColor("#0A84FF"))
         }
         if (entry.notes.isNotEmpty()) {
             addKvRow(card, "Notes", entry.notes)
@@ -522,8 +607,10 @@ class MainActivity : AppCompatActivity() {
                     runCatching { VaultRepository.deleteAndPersist(this, entry.id, pwd) }
                         .onSuccess {
                             runOnUiThread {
-                                closeDetail()
-                                renderVaultList()
+                                stopTotpTicker()
+                                selectedEntry = null
+                                showScreen(if (detailFromHomeSearch) Screen.HOME else Screen.LIST)
+                                if (currentScreen == Screen.HOME) renderHome() else renderCategoryList()
                                 toast("Deleted")
                             }
                         }
@@ -531,13 +618,6 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton("Cancel", null)
             .show()
-    }
-
-    private fun closeDetail() {
-        stopTotpTicker()
-        selectedEntry = null
-        detailView.visibility = View.GONE
-        vaultView.visibility = View.VISIBLE
     }
 
     private fun stopTotpTicker() {
@@ -555,28 +635,28 @@ class MainActivity : AppCompatActivity() {
         if (container.childCount > 0) {
             container.addView(View(this).apply {
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1)
-                setBackgroundColor(Color.parseColor("#3C3B38"))
+                setBackgroundColor(Color.parseColor("#38383A"))
             })
         }
 
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(12), 0, dp(12))
+            setPadding(0, dp(13), 0, dp(13))
         }
 
         val labelView = TextView(this).apply {
             text = label
-            textSize = 14f
-            setTextColor(Color.parseColor("#F5F5F7"))
+            textSize = 15f
+            setTextColor(Color.WHITE)
             setPadding(0, 0, dp(10), 0)
         }
 
         val valueView = TextView(this).apply {
             text = value
-            textSize = 14f
+            textSize = 15f
             gravity = Gravity.END
-            setTextColor(Color.parseColor("#98989D"))
+            setTextColor(Color.parseColor("#8E8E93"))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             if (onAction != null) setOnClickListener { onAction() }
         }
@@ -589,11 +669,11 @@ class MainActivity : AppCompatActivity() {
                 text = actionText
                 isAllCaps = false
                 textSize = 12f
-                setTextColor(Color.parseColor("#F5F5F7"))
+                setTextColor(Color.WHITE)
                 background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_pill)
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
-                    dp(30)
+                    dp(28)
                 ).apply { marginStart = dp(8) }
                 setPadding(dp(10), 0, dp(10), 0)
                 setOnClickListener { onAction() }
