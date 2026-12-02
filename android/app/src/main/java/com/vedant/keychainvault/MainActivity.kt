@@ -113,6 +113,58 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        val crashPrefs = getSharedPreferences("crash_log", MODE_PRIVATE)
+        val previousCrash = crashPrefs.getString("last_trace", null)
+        if (!previousCrash.isNullOrBlank()) {
+            crashPrefs.edit().remove("last_trace").apply()
+            showCrashFallback(previousCrash)
+            return
+        }
+
+        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            crashPrefs.edit().putString("last_trace", throwable.stackTraceToString()).commit()
+            prevHandler?.uncaughtException(thread, throwable)
+        }
+
+        try {
+            initMainUi()
+        } catch (t: Throwable) {
+            showCrashFallback(t.stackTraceToString())
+        }
+    }
+
+    private fun showCrashFallback(trace: String) {
+        val scroll = ScrollView(this).apply { setBackgroundColor(Color.BLACK) }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(24), dp(16), dp(24))
+        }
+        val header = TextView(this).apply {
+            text = "Startup Error (tap Copy and share)"
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#FF453A"))
+        }
+        val copyBtn = Button(this).apply {
+            text = "Copy Error"
+            setOnClickListener { copyText(trace, "error") }
+        }
+        val body = TextView(this).apply {
+            text = trace
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.WHITE)
+        }
+        box.addView(header)
+        box.addView(copyBtn)
+        box.addView(body)
+        scroll.addView(box)
+        setContentView(scroll)
+    }
+
+    private fun initMainUi() {
         setContentView(R.layout.activity_main)
 
         lockView = findViewById(R.id.lock_view)

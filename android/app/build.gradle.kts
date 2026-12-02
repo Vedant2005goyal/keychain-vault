@@ -23,6 +23,8 @@ android {
                 storePassword = System.getenv("SIGNING_STORE_PASS")
                 keyAlias = System.getenv("SIGNING_KEY_ALIAS")
                 keyPassword = System.getenv("SIGNING_KEY_PASS")
+                enableV1Signing = true
+                enableV2Signing = true
             }
         }
     }
