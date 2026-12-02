@@ -1,0 +1,14 @@
+<resources>
+    <style name="Theme.KeychainVault" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/bg_dark</item>
+        <item name="android:statusBarColor">@color/bg_dark</item>
+        <item name="android:navigationBarColor">@color/bg_dark</item>
+        <item name="colorPrimary">@color/apple_blue</item>
+        <item name="colorAccent">@color/apple_blue</item>
+    </style>
+
+    <color name="bg_dark">#1C1C1E</color>
+    <color name="surface_dark">#2C2B29</color>
+    <color name="tile_dark">#32312F</color>
+    <color name="apple_blue">#0A84FF</color>
+</resources>
