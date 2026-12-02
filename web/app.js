@@ -391,10 +391,134 @@ function safeHttpUrl(raw) {
   }
 }
 
+const KNOWN_BRANDS = {
+  "adobe.com": "Adobe",
+  "amazon.com": "Amazon",
+  "apple.com": "Apple",
+  "broadcom.com": "Broadcom",
+  "chatgpt.com": "ChatGPT",
+  "claude.ai": "Claude",
+  "cloudflare.com": "Cloudflare",
+  "discord.com": "Discord",
+  "dropbox.com": "Dropbox",
+  "facebook.com": "Facebook",
+  "figma.com": "Figma",
+  "flipkart.com": "Flipkart",
+  "github.com": "GitHub",
+  "google.com": "Google",
+  "icloud.com": "iCloud",
+  "instagram.com": "Instagram",
+  "linkedin.com": "LinkedIn",
+  "live.com": "Microsoft",
+  "microsoft.com": "Microsoft",
+  "netflix.com": "Netflix",
+  "notion.so": "Notion",
+  "openai.com": "OpenAI",
+  "paypal.com": "PayPal",
+  "reddit.com": "Reddit",
+  "slack.com": "Slack",
+  "spotify.com": "Spotify",
+  "stripe.com": "Stripe",
+  "swiggy.com": "Swiggy",
+  "twitter.com": "Twitter",
+  "vercel.com": "Vercel",
+  "x.com": "X",
+  "yahoo.com": "Yahoo",
+  "youtube.com": "YouTube",
+  "zomato.com": "Zomato",
+  "zoom.us": "Zoom",
+};
+
+function stripGenericPortalSubdomain(host) {
+  return host.replace(
+    /^(?:www\.)?(?:accounts|account|signin|auth|login|id|sso|access|my|portal|secure)\.([a-z0-9-]+\.[a-z]{2,})$/,
+    "$1"
+  );
+}
+
+function formatServiceTitle(entry) {
+  let title = (entry.title || "").trim();
+  const domain = (entry.domain || "").trim();
+  const username = (entry.username || "").trim();
+
+  if (title && username) {
+    const m = title.match(/^(.+?)\s+\(([^()]+)\)$/);
+    if (m) {
+      const base = m[1].trim();
+      const paren = m[2].trim().toLowerCase();
+      const userLower = username.toLowerCase();
+      if (
+        paren === userLower ||
+        userLower.startsWith(paren) ||
+        (domain && base.toLowerCase() === domain.toLowerCase())
+      ) {
+        title = base;
+      }
+    }
+  }
+
+  if (!title) title = domain || "Account";
+  if (/\s/.test(title) || !title.includes(".")) return title;
+
+  const host = title.toLowerCase().replace(/^www\./, "");
+  const rootHost = stripGenericPortalSubdomain(host);
+
+  if (KNOWN_BRANDS[rootHost]) return KNOWN_BRANDS[rootHost];
+
+  const comMatch = rootHost.match(/^([a-z0-9-]+)\.com$/);
+  if (comMatch) {
+    const name = comMatch[1];
+    return name[0].toUpperCase() + name.slice(1);
+  }
+
+  if (/^[a-z0-9-]+\.[a-z]{2,}$/.test(rootHost)) {
+    return rootHost[0].toUpperCase() + rootHost.slice(1);
+  }
+
+  return host;
+}
+
 function entryInitial(entry) {
-  const source = (entry.title || entry.domain || entry.username || "?").trim();
+  const source = (formatServiceTitle(entry) || entry.domain || entry.username || "?").trim();
   const first = source[0] || "?";
   return /[a-z0-9]/i.test(first) ? first.toUpperCase() : "?";
+}
+
+function getLogoHost(domain) {
+  const host = (domain || "").trim().toLowerCase().replace(/^www\./, "");
+  if (!host || !host.includes(".") || host === "localhost" || /^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+    return null;
+  }
+  return stripGenericPortalSubdomain(host);
+}
+
+function createSiteIcon(entry) {
+  const box = document.createElement("span");
+  box.className = "monogram";
+  const fallbackLetter = entryInitial(entry);
+  box.textContent = fallbackLetter;
+
+  const logoHost = getLogoHost(entry.domain);
+  if (logoHost) {
+    const img = document.createElement("img");
+    img.alt = "";
+    img.loading = "lazy";
+    img.decoding = "async";
+    img.referrerPolicy = "no-referrer";
+    img.src = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(logoHost)}&sz=64`;
+    img.addEventListener("load", () => {
+      if (img.naturalWidth > 16) {
+        box.classList.add("has-logo");
+        box.replaceChildren(img);
+      } else {
+        img.remove();
+      }
+    });
+    img.addEventListener("error", () => img.remove());
+    box.appendChild(img);
+  }
+
+  return box;
 }
 
 function getFilteredEntries() {
@@ -408,6 +532,7 @@ function getFilteredEntries() {
   const filtered = q
     ? base.filter(
         (e) =>
+          formatServiceTitle(e).toLowerCase().includes(q) ||
           e.title.toLowerCase().includes(q) ||
           e.domain.toLowerCase().includes(q) ||
           e.url.toLowerCase().includes(q) ||
@@ -416,7 +541,9 @@ function getFilteredEntries() {
     : base.slice();
 
   filtered.sort((a, b) => {
-    const cmp = a.title.localeCompare(b.title, undefined, { sensitivity: "base" });
+    const cmp = formatServiceTitle(a).localeCompare(formatServiceTitle(b), undefined, {
+      sensitivity: "base",
+    });
     return sortAsc ? cmp : -cmp;
   });
 
@@ -451,16 +578,14 @@ function renderVault() {
       resetAutoLock();
     });
 
-    const mono = document.createElement("span");
-    mono.className = "monogram";
-    mono.textContent = entryInitial(entry);
+    const mono = createSiteIcon(entry);
 
     const meta = document.createElement("div");
     meta.className = "entry-meta";
 
     const title = document.createElement("div");
     title.className = "entry-title";
-    title.textContent = entry.title;
+    title.textContent = formatServiceTitle(entry);
 
     const sub = document.createElement("div");
     sub.className = "entry-sub";
@@ -514,11 +639,9 @@ function renderDetail(entry) {
 
   const hero = document.createElement("div");
   hero.className = "detail-hero";
-  const heroMono = document.createElement("div");
-  heroMono.className = "monogram";
-  heroMono.textContent = entryInitial(entry);
+  const heroMono = createSiteIcon(entry);
   const heroTitle = document.createElement("h2");
-  heroTitle.textContent = entry.title || entry.domain || "Account";
+  heroTitle.textContent = formatServiceTitle(entry);
   hero.append(heroMono, heroTitle);
 
   const card = document.createElement("div");

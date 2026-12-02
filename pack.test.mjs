@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { csvToEntries, encryptVault, extractDomain, parseCsv } from "./pack.mjs";
+import { cleanServiceTitle, csvToEntries, encryptVault, extractDomain, parseCsv } from "./pack.mjs";
 import { encodeQr, renderQrTerminal } from "./qr.mjs";
 
 test("parseCsv handles BOM, quotes, escaped quotes, and multiline notes", () => {
@@ -23,7 +23,7 @@ test("csvToEntries normalizes Apple Passwords rows and domains", () => {
   const entries = csvToEntries(csv);
   assert.equal(entries.length, 1);
   assert.equal(entries[0].domain, "accounts.google.com");
-  assert.equal(entries[0].title, "accounts.google.com");
+  assert.equal(entries[0].title, "Google");
   assert.equal(entries[0].username, "bob@gmail.com");
   assert.equal(extractDomain("https://www.example.com/a, https://b.com"), "example.com");
 });
@@ -110,4 +110,27 @@ test("encodeQr produces valid QR matrix sizes and finder patterns for sync URLs"
 
   const rendered = renderQrTerminal(url);
   assert.ok(rendered.includes("█") || rendered.includes("▀") || rendered.includes("▄"));
+});
+
+test("cleanServiceTitle strips Apple username suffixes and formats service names", () => {
+  assert.equal(
+    cleanServiceTitle("access.broadcom.com (vgoyal@example.com)", "access.broadcom.com", "vgoyal@example.com"),
+    "Broadcom"
+  );
+  assert.equal(
+    cleanServiceTitle("adobe.com (Vedant Goyal)", "adobe.com", "Vedant Goyal"),
+    "Adobe"
+  );
+  assert.equal(
+    cleanServiceTitle("amazon.in (8571027278)", "amazon.in", "8571027278"),
+    "Amazon.in"
+  );
+  assert.equal(
+    cleanServiceTitle(
+      "atozpublic.idprism-auth.amazon.com (goyalvedant68@gmail.com)",
+      "atozpublic.idprism-auth.amazon.com",
+      "goyalvedant68@gmail.com"
+    ),
+    "atozpublic.idprism-auth.amazon.com"
+  );
 });

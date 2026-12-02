@@ -1,4 +1,4 @@
-const CACHE_NAME = "keychain-vault-v4";
+const CACHE_NAME = "keychain-vault-v5";
 const ASSETS = [
   "./",
   "./index.html",

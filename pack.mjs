@@ -79,6 +79,89 @@ export function extractDomain(rawUrl) {
   }
 }
 
+const KNOWN_BRANDS = {
+  "adobe.com": "Adobe",
+  "amazon.com": "Amazon",
+  "apple.com": "Apple",
+  "broadcom.com": "Broadcom",
+  "chatgpt.com": "ChatGPT",
+  "claude.ai": "Claude",
+  "cloudflare.com": "Cloudflare",
+  "discord.com": "Discord",
+  "dropbox.com": "Dropbox",
+  "facebook.com": "Facebook",
+  "figma.com": "Figma",
+  "flipkart.com": "Flipkart",
+  "github.com": "GitHub",
+  "google.com": "Google",
+  "icloud.com": "iCloud",
+  "instagram.com": "Instagram",
+  "linkedin.com": "LinkedIn",
+  "live.com": "Microsoft",
+  "microsoft.com": "Microsoft",
+  "netflix.com": "Netflix",
+  "notion.so": "Notion",
+  "openai.com": "OpenAI",
+  "paypal.com": "PayPal",
+  "reddit.com": "Reddit",
+  "slack.com": "Slack",
+  "spotify.com": "Spotify",
+  "stripe.com": "Stripe",
+  "swiggy.com": "Swiggy",
+  "twitter.com": "Twitter",
+  "vercel.com": "Vercel",
+  "x.com": "X",
+  "yahoo.com": "Yahoo",
+  "youtube.com": "YouTube",
+  "zomato.com": "Zomato",
+  "zoom.us": "Zoom",
+};
+
+/**
+ * Strips Apple's " (username)" suffix and maps login domains to clean service names.
+ */
+export function cleanServiceTitle(rawTitle, domain, username) {
+  let title = (rawTitle || "").trim();
+  if (title && username) {
+    const m = title.match(/^(.+?)\s+\(([^()]+)\)$/);
+    if (m) {
+      const base = m[1].trim();
+      const paren = m[2].trim().toLowerCase();
+      const userLower = username.toLowerCase();
+      if (
+        paren === userLower ||
+        userLower.startsWith(paren) ||
+        (domain && base.toLowerCase() === domain.toLowerCase())
+      ) {
+        title = base;
+      }
+    }
+  }
+
+  if (!title) title = domain || "";
+  if (!title || /\s/.test(title) || !title.includes(".")) return title;
+
+  const host = title.toLowerCase().replace(/^www\./, "");
+  const rootHost = host.replace(
+    /^(?:accounts|account|signin|auth|login|id|sso|access|my|portal|secure)\.([a-z0-9-]+\.[a-z]{2,})$/,
+    "$1"
+  );
+
+  if (KNOWN_BRANDS[rootHost]) return KNOWN_BRANDS[rootHost];
+
+  const comMatch = rootHost.match(/^([a-z0-9-]+)\.com$/);
+  if (comMatch) {
+    const name = comMatch[1];
+    return name[0].toUpperCase() + name.slice(1);
+  }
+
+  if (/^[a-z0-9-]+\.[a-z]{2,}$/.test(rootHost)) {
+    return rootHost[0].toUpperCase() + rootHost.slice(1);
+  }
+
+  return host;
+}
+
 /**
  * Converts parsed Apple Passwords CSV rows into normalized credential entries.
  */
@@ -109,13 +192,17 @@ export function csvToEntries(csvText) {
   return rows.slice(1).map((row, n) => {
     const url = get(row, iUrl);
     const domain = extractDomain(url);
-    const title = get(row, iTitle) || domain || `Entry ${n + 1}`;
+    const username = get(row, iUser);
+    const title =
+      cleanServiceTitle(get(row, iTitle), domain, username) ||
+      domain ||
+      `Entry ${n + 1}`;
     return {
       id: String(n + 1),
       title,
       url: url.split(",")[0].trim(),
       domain,
-      username: get(row, iUser),
+      username,
       password: get(row, iPass),
       notes: get(row, iNotes),
       otpauth: get(row, iOtp),
