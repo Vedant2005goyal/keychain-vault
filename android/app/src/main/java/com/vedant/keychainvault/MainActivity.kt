@@ -325,6 +325,30 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openAutofillSettings() {
+        val afm = getSystemService(AutofillManager::class.java)
+        val alreadyOn = afm?.hasEnabledAutofillServices() == true
+        if (alreadyOn) {
+            AlertDialog.Builder(this)
+                .setTitle("Autofill is Enabled")
+                .setMessage(
+                    "Android Autofill is active for Passwords.\n\n" +
+                        "If it doesn't appear inside Chrome:\n" +
+                        "1. Open Chrome → ⋮ → Settings\n" +
+                        "2. Tap 'Autofill services'\n" +
+                        "3. Select 'Autofill using another service'\n" +
+                        "4. Force-close & reopen Chrome."
+                )
+                .setPositiveButton("OK", null)
+                .setNeutralButton("System Settings") { _, _ ->
+                    launchSystemAutofillPicker()
+                }
+                .show()
+            return
+        }
+        launchSystemAutofillPicker()
+    }
+
+    private fun launchSystemAutofillPicker() {
         val intent = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
             data = Uri.parse("package:$packageName")
         }
