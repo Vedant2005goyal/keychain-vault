@@ -3,29 +3,31 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#0f172a" />
-    <title>Keychain Vault</title>
+    <meta name="theme-color" content="#1c1c1e" />
+    <title>Passwords</title>
     <link rel="manifest" href="./manifest.webmanifest" />
-    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="./icon-192.png" type="image/png" />
+    <link rel="apple-touch-icon" href="./icon-192.png" />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <main class="container">
-      <div id="insecure-banner" class="banner banner-warn hidden" role="alert">
-        Web Crypto requires a secure context (<code>https://</code> or
-        <code>http://localhost</code>). Encryption and clipboard copy will not work on plain HTTP LAN URLs.
-      </div>
+    <div id="insecure-banner" class="banner banner-warn hidden" role="alert">
+      Web Crypto requires a secure context (<code>https://</code> or
+      <code>http://localhost</code>). Encryption and clipboard copy will not work on plain HTTP LAN URLs.
+    </div>
 
-      <!-- Lock / Import View -->
-      <section id="lock-view" class="card">
-        <header class="header">
-          <h1>Keychain Vault</h1>
-          <p class="subtitle">Offline Apple Passwords viewer</p>
+    <!-- Lock / Import View -->
+    <main id="lock-view" class="lock-shell">
+      <section class="lock-card">
+        <header class="lock-header">
+          <img src="./icon-192.png" alt="Passwords icon" class="app-icon" width="64" height="64" />
+          <h1>Passwords</h1>
+          <p class="muted">Offline Apple Passwords vault</p>
         </header>
 
         <div id="saved-vault-info" class="vault-status hidden">
-          <div>
-            <strong id="saved-vault-label">Saved encrypted vault</strong>
+          <div class="vault-status-text">
+            <strong id="saved-vault-label">vault.enc</strong>
             <div id="saved-vault-meta" class="muted"></div>
           </div>
           <button id="change-vault-btn" type="button" class="btn-link">Replace</button>
@@ -36,61 +38,127 @@
             <span>Select <code>vault.enc</code></span>
             <input id="vault-file" type="file" accept=".enc,.json,application/json" />
           </label>
-          <div id="selected-file-name" class="muted"></div>
+          <div id="selected-file-name" class="muted center-note"></div>
         </div>
 
         <form id="unlock-form" class="stack">
-          <label class="field">
-            <span>Master password</span>
-            <input
-              id="master-password"
-              type="password"
-              autocomplete="current-password"
-              placeholder="Enter master password"
-              required
-            />
-          </label>
+          <input
+            id="master-password"
+            type="password"
+            class="pill-input"
+            autocomplete="current-password"
+            placeholder="Master password"
+            aria-label="Master password"
+            required
+          />
           <p id="unlock-error" class="error hidden" role="alert"></p>
-          <button id="bio-unlock-btn" type="button" class="btn-secondary hidden">
+          <button id="bio-unlock-btn" type="button" class="btn-apple-secondary hidden">
             Unlock with Fingerprint
           </button>
-          <button id="unlock-btn" type="submit" class="btn-primary">Unlock Vault</button>
+          <button id="unlock-btn" type="submit" class="btn-apple-primary">Unlock</button>
         </form>
 
         <div id="clear-row" class="footer-actions hidden">
           <button id="clear-vault-btn" type="button" class="btn-link danger">
-            Remove cached vault from browser
+            Remove cached vault
           </button>
         </div>
       </section>
+    </main>
 
-      <!-- Unlocked Vault View -->
-      <section id="vault-view" class="hidden">
-        <div class="toolbar">
+    <!-- Unlocked Apple Passwords Layout -->
+    <div id="vault-view" class="app-shell hidden">
+      <!-- Sidebar / Mobile Category Tiles -->
+      <aside class="sidebar">
+        <div class="sidebar-top">
+          <span class="sidebar-brand">Passwords</span>
+          <div class="sidebar-controls">
+            <button id="bio-toggle-btn" type="button" class="pill-btn hidden">Enable FP</button>
+            <button id="lock-btn" type="button" class="pill-btn">Lock</button>
+          </div>
+        </div>
+
+        <div class="category-grid">
+          <button id="cat-all" type="button" class="cat-tile active" data-cat="all">
+            <div class="cat-top">
+              <span class="cat-badge badge-blue" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+                  <path d="M12.65 10a5.5 5.5 0 1 0 0 4H17v3h3v-3h2v-4h-9.35ZM7 14a2 2 0 1 1 0-4 2 2 0 0 1 0 4Z"/>
+                </svg>
+              </span>
+              <span id="count-all" class="cat-count">0</span>
+            </div>
+            <span class="cat-label">All</span>
+          </button>
+
+          <button id="cat-codes" type="button" class="cat-tile" data-cat="codes">
+            <div class="cat-top">
+              <span class="cat-badge badge-amber" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+                  <path d="M17 9h-1V7a4 4 0 0 0-8 0v2H7a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2Zm-7-2a2 2 0 1 1 4 0v2h-4V7Zm3 8.73V17h-2v-1.27a2 2 0 1 1 2 0Z"/>
+                </svg>
+              </span>
+              <span id="count-codes" class="cat-count">0</span>
+            </div>
+            <span class="cat-label">Codes</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- List Column -->
+      <section class="list-pane">
+        <header class="list-header">
+          <div>
+            <h2 id="list-title">All</h2>
+            <div id="entry-count" class="muted">0 Items</div>
+          </div>
+          <button id="sort-btn" type="button" class="icon-btn" title="Toggle sort order" aria-label="Toggle sort order">
+            ↑↓
+          </button>
+        </header>
+
+        <div class="search-wrap">
+          <span class="search-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" stroke-linecap="round" />
+            </svg>
+          </span>
           <input
             id="search-input"
             type="search"
-            placeholder="Search site, title, or username..."
+            placeholder="Search"
             aria-label="Search passwords"
             autocomplete="off"
             autocapitalize="none"
             spellcheck="false"
           />
-          <button id="bio-toggle-btn" type="button" class="btn-secondary hidden">
-            Fingerprint
-          </button>
-          <button id="lock-btn" type="button" class="btn-secondary">Lock</button>
-        </div>
-
-        <div class="meta-bar">
-          <span id="entry-count" class="muted"></span>
-          <span id="exported-at" class="muted"></span>
         </div>
 
         <div id="entries-list" class="entries-list"></div>
-        <p id="empty-state" class="empty hidden">No matching entries.</p>
+        <p id="empty-state" class="empty hidden">No matching items.</p>
       </section>
-    </main>
+
+      <!-- Detail Panel -->
+      <section class="detail-pane">
+        <div class="detail-mobile-bar">
+          <button id="back-btn" type="button" class="back-btn">‹ <span id="back-label">All</span></button>
+        </div>
+
+        <div id="detail-empty" class="detail-empty">
+          <svg viewBox="0 0 48 48" width="44" height="44" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+            <circle cx="18" cy="16" r="7" />
+            <path d="M18 23v16m0-6h5m-5 4h4" stroke-linecap="round" />
+            <circle cx="30" cy="18" r="6" opacity="0.65" />
+            <path d="M30 24v13m0-5h4" stroke-linecap="round" opacity="0.65" />
+          </svg>
+          <h3>No Item Selected</h3>
+          <p class="muted">Select an item to view its username, password, or verification code.</p>
+        </div>
+
+        <div id="detail-content" class="detail-content hidden"></div>
+      </section>
+    </div>
 
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 

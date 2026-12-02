@@ -11,12 +11,15 @@ let cachedRecord = null;
 let biometricRecord = null;
 let sessionPassword = null;
 let unlockedEntries = null;
-let expandedId = null;
+let vaultExportedAt = null;
+let selectedId = null;
+let activeCategory = "all";
+let sortAsc = true;
 let autoLockTimer = null;
 let totpTimer = null;
 let toastTimer = null;
 
-// --- IndexedDB Persistence (stores encrypted vault.enc only) ---
+// --- IndexedDB Persistence (stores encrypted vault.enc & wrapped bio key only) ---
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -59,7 +62,7 @@ async function dbDelete(key) {
   });
 }
 
-// --- Web Crypto Decryption & TOTP ---
+// --- Web Crypto & WebAuthn PRF ---
 
 function base64ToBytes(b64) {
   const bin = atob(b64);
@@ -114,7 +117,7 @@ async function enableFingerprint(masterPassword) {
   const cred = await navigator.credentials.create({
     publicKey: {
       challenge: crypto.getRandomValues(new Uint8Array(32)),
-      rp: { name: "Keychain Vault", id: window.location.hostname },
+      rp: { name: "Passwords", id: window.location.hostname },
       user: {
         id: crypto.getRandomValues(new Uint8Array(16)),
         name: "vault-user",
@@ -312,7 +315,7 @@ function showToast(message) {
   toast.textContent = message;
   toast.classList.remove("hidden");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.add("hidden"), 2500);
+  toastTimer = setTimeout(() => toast.classList.add("hidden"), 2200);
 }
 
 async function copyText(text, label) {
@@ -334,13 +337,16 @@ function resetAutoLock() {
 
 function lockVault(reason) {
   unlockedEntries = null;
+  vaultExportedAt = null;
   sessionPassword = null;
-  expandedId = null;
+  selectedId = null;
   clearTimeout(autoLockTimer);
   clearInterval(totpTimer);
   $("entries-list").replaceChildren();
+  $("detail-content").replaceChildren();
   $("search-input").value = "";
   $("master-password").value = "";
+  $("vault-view").classList.remove("detail-open");
   $("vault-view").classList.add("hidden");
   $("lock-view").classList.remove("hidden");
   refreshLockView();
@@ -351,6 +357,7 @@ function refreshBioToggle() {
   const btn = $("bio-toggle-btn");
   const canUse = supportsWebAuthn() && (Boolean(biometricRecord) || Boolean(sessionPassword));
   btn.classList.toggle("hidden", !canUse);
+  btn.classList.toggle("is-on", Boolean(biometricRecord));
   btn.textContent = biometricRecord ? "FP: On" : "Enable FP";
 }
 
@@ -384,170 +391,195 @@ function safeHttpUrl(raw) {
   }
 }
 
-function filterEntries(query) {
-  if (!unlockedEntries) return [];
-  const q = query.trim().toLowerCase();
-  if (!q) return unlockedEntries;
-  return unlockedEntries.filter(
-    (e) =>
-      e.title.toLowerCase().includes(q) ||
-      e.domain.toLowerCase().includes(q) ||
-      e.url.toLowerCase().includes(q) ||
-      e.username.toLowerCase().includes(q)
-  );
+function entryInitial(entry) {
+  const source = (entry.title || entry.domain || entry.username || "?").trim();
+  const first = source[0] || "?";
+  return /[a-z0-9]/i.test(first) ? first.toUpperCase() : "?";
 }
 
-function renderEntries() {
-  clearInterval(totpTimer);
-  const listEl = $("entries-list");
-  const matches = filterEntries($("search-input").value);
+function getFilteredEntries() {
+  if (!unlockedEntries) return [];
+  const q = $("search-input").value.trim().toLowerCase();
+  const base =
+    activeCategory === "codes"
+      ? unlockedEntries.filter((e) => Boolean(e.otpauth))
+      : unlockedEntries;
 
-  $("entry-count").textContent = `${matches.length} of ${unlockedEntries.length} entries`;
+  const filtered = q
+    ? base.filter(
+        (e) =>
+          e.title.toLowerCase().includes(q) ||
+          e.domain.toLowerCase().includes(q) ||
+          e.url.toLowerCase().includes(q) ||
+          e.username.toLowerCase().includes(q)
+      )
+    : base.slice();
+
+  filtered.sort((a, b) => {
+    const cmp = a.title.localeCompare(b.title, undefined, { sensitivity: "base" });
+    return sortAsc ? cmp : -cmp;
+  });
+
+  return filtered;
+}
+
+function renderVault() {
+  const totalCount = unlockedEntries.length;
+  const codesCount = unlockedEntries.filter((e) => Boolean(e.otpauth)).length;
+  $("count-all").textContent = String(totalCount);
+  $("count-codes").textContent = String(codesCount);
+
+  const label = activeCategory === "codes" ? "Codes" : "All";
+  $("list-title").textContent = label;
+  $("back-label").textContent = label;
+  $("cat-all").classList.toggle("active", activeCategory === "all");
+  $("cat-codes").classList.toggle("active", activeCategory === "codes");
+
+  const matches = getFilteredEntries();
+  $("entry-count").textContent = `${matches.length} ${matches.length === 1 ? "Item" : "Items"}`;
   $("empty-state").classList.toggle("hidden", matches.length > 0);
 
   const frag = document.createDocumentFragment();
   for (const entry of matches) {
-    frag.appendChild(buildEntryCard(entry));
-  }
-  listEl.replaceChildren(frag);
-}
-
-function buildEntryCard(entry) {
-  const card = document.createElement("article");
-  card.className = "entry-card";
-
-  const row = document.createElement("div");
-  row.className = "entry-row";
-
-  const info = document.createElement("div");
-  info.className = "entry-info";
-  info.addEventListener("click", () => {
-    expandedId = expandedId === entry.id ? null : entry.id;
-    renderEntries();
-    resetAutoLock();
-  });
-
-  const title = document.createElement("div");
-  title.className = "entry-title";
-  title.textContent = entry.title;
-
-  const sub = document.createElement("div");
-  sub.className = "entry-sub";
-  sub.textContent = [entry.username, entry.domain].filter(Boolean).join(" · ") || "No username";
-
-  info.append(title, sub);
-
-  const actions = document.createElement("div");
-  actions.className = "entry-actions";
-
-  if (entry.username) {
-    const userBtn = document.createElement("button");
-    userBtn.type = "button";
-    userBtn.className = "btn-chip";
-    userBtn.textContent = "User";
-    userBtn.addEventListener("click", () => copyText(entry.username, "username"));
-    actions.appendChild(userBtn);
-  }
-
-  if (entry.password) {
-    const passBtn = document.createElement("button");
-    passBtn.type = "button";
-    passBtn.className = "btn-chip";
-    passBtn.textContent = "Pass";
-    passBtn.addEventListener("click", () => copyText(entry.password, "password"));
-    actions.appendChild(passBtn);
-  }
-
-  row.append(info, actions);
-  card.appendChild(row);
-
-  if (expandedId === entry.id) {
-    card.appendChild(buildEntryDetails(entry));
-  }
-
-  return card;
-}
-
-function buildEntryDetails(entry) {
-  const details = document.createElement("div");
-  details.className = "entry-details";
-
-  if (entry.url) {
-    const urlLine = document.createElement("div");
-    const label = document.createElement("span");
-    label.className = "detail-label";
-    label.textContent = "Website";
-
-    const href = safeHttpUrl(entry.url);
-    if (href) {
-      const link = document.createElement("a");
-      link.className = "link-url";
-      link.href = href;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      link.textContent = entry.url;
-      urlLine.append(label, link);
-    } else {
-      const span = document.createElement("span");
-      span.textContent = entry.url;
-      urlLine.append(label, span);
-    }
-    details.appendChild(urlLine);
-  }
-
-  if (entry.password) {
-    const passRow = document.createElement("div");
-    passRow.className = "detail-line";
-
-    const left = document.createElement("div");
-    const label = document.createElement("span");
-    label.className = "detail-label";
-    label.textContent = "Password";
-
-    const val = document.createElement("span");
-    val.className = "mono";
-    let revealed = false;
-    val.textContent = "••••••••••••";
-
-    left.append(label, val);
-
-    const toggleBtn = document.createElement("button");
-    toggleBtn.type = "button";
-    toggleBtn.className = "btn-chip";
-    toggleBtn.textContent = "Show";
-    toggleBtn.addEventListener("click", () => {
-      revealed = !revealed;
-      val.textContent = revealed ? entry.password : "••••••••••••";
-      toggleBtn.textContent = revealed ? "Hide" : "Show";
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "entry-row" + (selectedId === entry.id ? " selected" : "");
+    row.addEventListener("click", () => {
+      selectedId = entry.id;
+      $("vault-view").classList.add("detail-open");
+      renderVault();
       resetAutoLock();
     });
 
-    passRow.append(left, toggleBtn);
-    details.appendChild(passRow);
+    const mono = document.createElement("span");
+    mono.className = "monogram";
+    mono.textContent = entryInitial(entry);
+
+    const meta = document.createElement("div");
+    meta.className = "entry-meta";
+
+    const title = document.createElement("div");
+    title.className = "entry-title";
+    title.textContent = entry.title;
+
+    const sub = document.createElement("div");
+    sub.className = "entry-sub";
+    sub.textContent = entry.username || entry.domain || "No username";
+
+    meta.append(title, sub);
+
+    const chev = document.createElement("span");
+    chev.className = "entry-chevron";
+    chev.textContent = "›";
+
+    row.append(mono, meta, chev);
+    frag.appendChild(row);
+  }
+  $("entries-list").replaceChildren(frag);
+
+  const selected = unlockedEntries.find((e) => e.id === selectedId) || null;
+  renderDetail(selected);
+}
+
+function makeKvRow(labelText, valueNode, actionBtns = []) {
+  const row = document.createElement("div");
+  row.className = "kv-row";
+
+  const label = document.createElement("span");
+  label.className = "kv-label";
+  label.textContent = labelText;
+
+  const right = document.createElement("div");
+  right.className = "kv-value-wrap";
+  right.append(valueNode, ...actionBtns);
+
+  row.append(label, right);
+  return row;
+}
+
+function renderDetail(entry) {
+  clearInterval(totpTimer);
+  const emptyEl = $("detail-empty");
+  const contentEl = $("detail-content");
+
+  if (!entry) {
+    emptyEl.classList.remove("hidden");
+    contentEl.classList.add("hidden");
+    contentEl.replaceChildren();
+    return;
+  }
+
+  emptyEl.classList.add("hidden");
+  contentEl.classList.remove("hidden");
+
+  const hero = document.createElement("div");
+  hero.className = "detail-hero";
+  const heroMono = document.createElement("div");
+  heroMono.className = "monogram";
+  heroMono.textContent = entryInitial(entry);
+  const heroTitle = document.createElement("h2");
+  heroTitle.textContent = entry.title || entry.domain || "Account";
+  hero.append(heroMono, heroTitle);
+
+  const card = document.createElement("div");
+  card.className = "group-card";
+
+  if (entry.username) {
+    const val = document.createElement("span");
+    val.className = "kv-value clickable";
+    val.textContent = entry.username;
+    val.title = "Tap to copy username";
+    val.addEventListener("click", () => copyText(entry.username, "username"));
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "mini-btn";
+    copyBtn.textContent = "Copy";
+    copyBtn.addEventListener("click", () => copyText(entry.username, "username"));
+
+    card.appendChild(makeKvRow("User Name", val, [copyBtn]));
+  }
+
+  if (entry.password) {
+    let revealed = false;
+    const val = document.createElement("span");
+    val.className = "kv-value mono clickable";
+    val.textContent = "••••••••••••";
+    val.title = "Tap to copy password";
+    val.addEventListener("click", () => copyText(entry.password, "password"));
+
+    const showBtn = document.createElement("button");
+    showBtn.type = "button";
+    showBtn.className = "mini-btn";
+    showBtn.textContent = "Show";
+    showBtn.addEventListener("click", () => {
+      revealed = !revealed;
+      val.textContent = revealed ? entry.password : "••••••••••••";
+      showBtn.textContent = revealed ? "Hide" : "Show";
+      resetAutoLock();
+    });
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "mini-btn";
+    copyBtn.textContent = "Copy";
+    copyBtn.addEventListener("click", () => copyText(entry.password, "password"));
+
+    card.appendChild(makeKvRow("Password", val, [showBtn, copyBtn]));
   }
 
   if (entry.otpauth) {
-    const otpRow = document.createElement("div");
-    otpRow.className = "detail-line";
-
-    const left = document.createElement("div");
-    const label = document.createElement("span");
-    label.className = "detail-label";
-    label.textContent = "2FA Code";
-
     const codeEl = document.createElement("span");
-    codeEl.className = "mono totp-code";
-    codeEl.textContent = "------";
+    codeEl.className = "kv-value totp clickable";
+    codeEl.textContent = "--- ---";
 
     const timerEl = document.createElement("span");
     timerEl.className = "muted";
 
-    left.append(label, codeEl, document.createTextNode(" "), timerEl);
-
-    const copyOtpBtn = document.createElement("button");
-    copyOtpBtn.type = "button";
-    copyOtpBtn.className = "btn-chip";
-    copyOtpBtn.textContent = "Copy";
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "mini-btn";
+    copyBtn.textContent = "Copy";
 
     let latestCode = "";
     const refreshOtp = async () => {
@@ -555,65 +587,80 @@ function buildEntryDetails(entry) {
         const totp = await computeTotp(entry.otpauth);
         if (!totp) return;
         latestCode = totp.code;
-        codeEl.textContent = `${totp.code.slice(0, 3)} ${totp.code.slice(3)}`;
-        timerEl.textContent = `(${totp.remaining}s)`;
+        codeEl.textContent =
+          totp.code.length === 6
+            ? `${totp.code.slice(0, 3)} ${totp.code.slice(3)}`
+            : totp.code;
+        timerEl.textContent = `${totp.remaining}s`;
       } catch {
         codeEl.textContent = "Invalid OTP";
       }
     };
 
     refreshOtp();
-    clearInterval(totpTimer);
     totpTimer = setInterval(() => {
-      if (expandedId === entry.id && unlockedEntries) refreshOtp();
+      if (selectedId === entry.id && unlockedEntries) refreshOtp();
     }, 1000);
 
-    copyOtpBtn.addEventListener("click", () => {
+    const copyOtp = () => {
       if (latestCode) copyText(latestCode, "2FA code");
-    });
+    };
+    codeEl.addEventListener("click", copyOtp);
+    copyBtn.addEventListener("click", copyOtp);
 
-    otpRow.append(left, copyOtpBtn);
-    details.appendChild(otpRow);
+    const wrap = document.createElement("span");
+    wrap.className = "kv-value-wrap";
+    wrap.append(codeEl, timerEl);
+    card.appendChild(makeKvRow("Verification Code", wrap, [copyBtn]));
+  }
+
+  if (entry.url || entry.domain) {
+    const displayUrl = entry.domain || entry.url;
+    const href = safeHttpUrl(entry.url || `https://${entry.domain}`);
+    let urlNode;
+    if (href) {
+      urlNode = document.createElement("a");
+      urlNode.className = "link-url";
+      urlNode.href = href;
+      urlNode.target = "_blank";
+      urlNode.rel = "noopener noreferrer";
+      urlNode.textContent = displayUrl;
+    } else {
+      urlNode = document.createElement("span");
+      urlNode.className = "kv-value";
+      urlNode.textContent = displayUrl;
+    }
+    card.appendChild(makeKvRow("Website", urlNode));
+  }
+
+  if (vaultExportedAt) {
+    const dateNode = document.createElement("span");
+    dateNode.className = "kv-value";
+    dateNode.textContent = new Date(vaultExportedAt).toLocaleDateString(undefined, {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+    card.appendChild(makeKvRow("Exported", dateNode));
   }
 
   if (entry.notes) {
-    const notesBlock = document.createElement("div");
+    const notesRow = document.createElement("div");
+    notesRow.className = "notes-row";
     const label = document.createElement("span");
-    label.className = "detail-label";
+    label.className = "kv-label";
     label.textContent = "Notes";
-    const text = document.createElement("div");
-    text.textContent = entry.notes;
-    notesBlock.append(label, text);
-    details.appendChild(notesBlock);
+    const body = document.createElement("div");
+    body.className = "notes-text";
+    body.textContent = entry.notes;
+    notesRow.append(label, body);
+    card.appendChild(notesRow);
   }
 
-  return details;
+  contentEl.replaceChildren(hero, card);
 }
 
-// --- Event Wiring ---
-
-async function openVaultWithPassword(record, password) {
-  const payload = await decryptVault(record.envelope, password);
-  if (pendingEnvelope) {
-    await dbPut(VAULT_KEY, pendingEnvelope);
-    cachedRecord = pendingEnvelope;
-    pendingEnvelope = null;
-    $("selected-file-name").textContent = "";
-  }
-
-  sessionPassword = password;
-  unlockedEntries = payload.entries || [];
-  $("master-password").value = "";
-  $("lock-view").classList.add("hidden");
-  $("vault-view").classList.remove("hidden");
-  $("exported-at").textContent = payload.exportedAt
-    ? `Exported ${new Date(payload.exportedAt).toLocaleDateString()}`
-    : "";
-  refreshBioToggle();
-  renderEntries();
-  resetAutoLock();
-  $("search-input").focus();
-}
+// --- Sync & Event Wiring ---
 
 function isAllowedSyncUrl(raw) {
   try {
@@ -663,6 +710,29 @@ async function handleSyncHash() {
     errorEl.textContent = err?.message || "Failed to download vault from sync link.";
     errorEl.classList.remove("hidden");
   }
+}
+
+async function openVaultWithPassword(record, password) {
+  const payload = await decryptVault(record.envelope, password);
+  if (pendingEnvelope) {
+    await dbPut(VAULT_KEY, pendingEnvelope);
+    cachedRecord = pendingEnvelope;
+    pendingEnvelope = null;
+    $("selected-file-name").textContent = "";
+  }
+
+  sessionPassword = password;
+  unlockedEntries = payload.entries || [];
+  vaultExportedAt = payload.exportedAt || null;
+  selectedId = null;
+  activeCategory = "all";
+  $("master-password").value = "";
+  $("lock-view").classList.add("hidden");
+  $("vault-view").classList.remove("detail-open");
+  $("vault-view").classList.remove("hidden");
+  refreshBioToggle();
+  renderVault();
+  resetAutoLock();
 }
 
 async function init() {
@@ -735,7 +805,7 @@ async function init() {
       errorEl.classList.remove("hidden");
     } finally {
       btn.disabled = false;
-      btn.textContent = "Unlock Vault";
+      btn.textContent = "Unlock";
     }
   });
 
@@ -804,9 +874,34 @@ async function init() {
     showToast("Removed cached vault");
   });
 
+  $("cat-all").addEventListener("click", () => {
+    activeCategory = "all";
+    renderVault();
+    resetAutoLock();
+  });
+
+  $("cat-codes").addEventListener("click", () => {
+    activeCategory = "codes";
+    renderVault();
+    resetAutoLock();
+  });
+
+  $("sort-btn").addEventListener("click", () => {
+    sortAsc = !sortAsc;
+    $("sort-btn").textContent = sortAsc ? "↑↓" : "↓↑";
+    renderVault();
+    resetAutoLock();
+  });
+
   $("search-input").addEventListener("input", () => {
-    expandedId = null;
-    renderEntries();
+    renderVault();
+    resetAutoLock();
+  });
+
+  $("back-btn").addEventListener("click", () => {
+    selectedId = null;
+    $("vault-view").classList.remove("detail-open");
+    renderVault();
     resetAutoLock();
   });
 
