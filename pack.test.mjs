@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { csvToEntries, encryptVault, extractDomain, parseCsv } from "./pack.mjs";
+import { encodeQr, renderQrTerminal } from "./qr.mjs";
 
 test("parseCsv handles BOM, quotes, escaped quotes, and multiline notes", () => {
   const csv =
@@ -91,4 +92,22 @@ test("encryptVault round-trips via WebCrypto PBKDF2 + AES-GCM", async () => {
       Buffer.from(envelope.data, "base64")
     )
   );
+});
+
+test("encodeQr produces valid QR matrix sizes and finder patterns for sync URLs", () => {
+  const shortMatrix = encodeQr("HELLO WORLD");
+  assert.equal(shortMatrix.length, 21); // Version 1
+
+  const url =
+    "https://vedant2005goyal.github.io/keychain-vault/#sync=https://alpha-beta-gamma.trycloudflare.com/AbCdEfGhIjKlMnOpQrStUvWx";
+  const urlMatrix = encodeQr(url);
+  assert.equal(urlMatrix.length, 41); // Version 6 (125 bytes <= 134)
+
+  // Verify top-left, top-right, and bottom-left finder centers are dark (1)
+  assert.equal(urlMatrix[3][3], 1);
+  assert.equal(urlMatrix[3][urlMatrix.length - 4], 1);
+  assert.equal(urlMatrix[urlMatrix.length - 4][3], 1);
+
+  const rendered = renderQrTerminal(url);
+  assert.ok(rendered.includes("█") || rendered.includes("▀") || rendered.includes("▄"));
 });

@@ -1,26 +1,19 @@
 # Keychain Vault (MVP)
 
-Minimal, zero-dependency tool to export Apple Keychain / Apple Passwords on macOS into an AES-256-GCM encrypted `vault.enc` and unlock it offline in a mobile web app.
+Minimal, zero-dependency tool to export Apple Keychain / Apple Passwords on macOS into an AES-256-GCM encrypted `vault.enc` and unlock it offline on Android with password + WebAuthn fingerprint.
 
-## 1. Export & Encrypt on Mac
+## 1. Export, Encrypt & Sync Wirelessly from Mac
 
 1. Open the **Passwords** app on macOS (or **Safari → File → Export → Passwords...**) and save `Passwords.csv`.
-2. Encrypt it into `vault.enc`:
+2. Encrypt and immediately start a one-time wireless QR transfer:
    ```sh
-   node pack.mjs ~/Desktop/Passwords.csv vault.enc
+   node pack.mjs ~/Desktop/Passwords.csv vault.enc --sync
    ```
-3. Delete the plaintext `Passwords.csv` after verifying the vault.
+   *(Or if you already have `vault.enc`, run `node sync.mjs`.)*
+3. Scan the QR code in your terminal with your Android camera — the web app opens, pulls `vault.enc` directly from your Mac over a one-time `cloudflared` HTTPS link, and shuts the Mac tunnel down automatically.
+4. Unlock with your fingerprint or master password, and delete the plaintext `Passwords.csv`.
 
-## 2. Run / Host the Web App
+## 2. Live Web App
 
-Because browsers require a **Secure Context** (`https://` or `http://localhost`) for Web Crypto (`crypto.subtle`) and Clipboard access:
-
-- **Test locally on Mac:**
-  ```sh
-  npx serve web
-  ```
-  (or `python3 -m http.server 8080 -d web` and open `http://localhost:8080`)
-- **Use on Android:**
-  - Host the static `web/` folder on any HTTPS static host (GitHub Pages, Cloudflare Pages, Netlify, etc.) — it contains zero secrets and never sends your vault anywhere.
-  - Copy `vault.enc` to your Android phone, open the HTTPS URL in Chrome, tap **Select `vault.enc`**, enter your master password, and optionally **Add to Home screen** for offline use.
-  - *(USB alternative without hosting)*: run `python3 -m http.server 8080 -d web` on Mac, connect Android with USB debugging, run `adb reverse tcp:8080 tcp:8080`, and open `http://localhost:8080` on Android Chrome.
+- **GitHub Pages:** https://vedant2005goyal.github.io/keychain-vault/
+- **Local testing:** `python3 -m http.server 8080 -d web` → `http://localhost:8080`

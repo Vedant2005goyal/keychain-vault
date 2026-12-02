@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { pathToFileURL } from "node:url";
+import { syncVault } from "./sync.mjs";
 
 const KDF_ITERATIONS = 600_000;
 const SALT_BYTES = 16;
@@ -178,9 +179,12 @@ function promptHidden(question) {
 }
 
 async function main() {
-  const args = process.argv.slice(2);
+  const rawArgs = process.argv.slice(2);
+  const doSync = rawArgs.includes("--sync");
+  const args = rawArgs.filter((a) => a !== "--sync");
+
   if (args.length < 1 || args.includes("-h") || args.includes("--help")) {
-    console.log("Usage: node pack.mjs <Passwords.csv> [vault.enc]");
+    console.log("Usage: node pack.mjs <Passwords.csv> [vault.enc] [--sync]");
     process.exit(args.length < 1 ? 1 : 0);
   }
 
@@ -217,6 +221,10 @@ async function main() {
 
   console.log(`Encrypted ${entries.length} entries -> ${outputPath}`);
   console.log("Reminder: delete the plaintext CSV once you have verified the vault.");
+
+  if (doSync) {
+    await syncVault(outputPath);
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {

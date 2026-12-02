@@ -358,7 +358,9 @@ function refreshLockView() {
   const hasSaved = Boolean(cachedRecord?.envelope);
   const showImport = !hasSaved || Boolean(pendingEnvelope);
   const canBioUnlock =
-    hasSaved && !pendingEnvelope && Boolean(biometricRecord) && supportsWebAuthn();
+    Boolean(biometricRecord) &&
+    supportsWebAuthn() &&
+    ((hasSaved && !pendingEnvelope) || Boolean(pendingEnvelope?.fromSync));
 
   $("saved-vault-info").classList.toggle("hidden", !hasSaved || Boolean(pendingEnvelope));
   $("import-box").classList.toggle("hidden", !showImport);
@@ -613,6 +615,56 @@ async function openVaultWithPassword(record, password) {
   $("search-input").focus();
 }
 
+function isAllowedSyncUrl(raw) {
+  try {
+    const u = new URL(raw);
+    return (
+      u.protocol === "https:" ||
+      u.hostname === "localhost" ||
+      u.hostname === "127.0.0.1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function handleSyncHash() {
+  const hash = window.location.hash;
+  if (!hash || !hash.includes("sync=")) return;
+
+  const syncUrl = new URLSearchParams(hash.slice(1)).get("sync");
+  history.replaceState(null, "", window.location.pathname + window.location.search);
+
+  if (!syncUrl || !isAllowedSyncUrl(syncUrl)) return;
+
+  const errorEl = $("unlock-error");
+  errorEl.classList.add("hidden");
+  $("selected-file-name").textContent = "Downloading vault from Mac...";
+  if (unlockedEntries) lockVault();
+
+  try {
+    const res = await fetch(syncUrl, { cache: "no-store" });
+    if (!res.ok) throw new Error(`Sync link expired or failed (${res.status}).`);
+    const parsed = await res.json();
+    if (parsed?.v !== 1 || parsed?.kdf !== "PBKDF2-SHA256" || !parsed?.data) {
+      throw new Error("Downloaded file is not a valid vault.enc.");
+    }
+    pendingEnvelope = {
+      fileName: "vault.enc (synced)",
+      envelope: parsed,
+      savedAt: new Date().toISOString(),
+      fromSync: true,
+    };
+    $("selected-file-name").textContent = "Synced vault.enc ready — unlock below";
+    refreshLockView();
+    showToast("Vault downloaded from Mac");
+  } catch (err) {
+    $("selected-file-name").textContent = "";
+    errorEl.textContent = err?.message || "Failed to download vault from sync link.";
+    errorEl.classList.remove("hidden");
+  }
+}
+
 async function init() {
   if (!window.isSecureContext || !window.crypto?.subtle) {
     $("insecure-banner").classList.remove("hidden");
@@ -630,6 +682,8 @@ async function init() {
     biometricRecord = null;
   }
   refreshLockView();
+  await handleSyncHash();
+  window.addEventListener("hashchange", handleSyncHash);
 
   $("change-vault-btn").addEventListener("click", () => {
     $("saved-vault-info").classList.add("hidden");
@@ -688,7 +742,8 @@ async function init() {
   $("bio-unlock-btn").addEventListener("click", async () => {
     const errorEl = $("unlock-error");
     errorEl.classList.add("hidden");
-    if (!cachedRecord?.envelope || !biometricRecord) return;
+    const targetRecord = pendingEnvelope || cachedRecord;
+    if (!targetRecord?.envelope || !biometricRecord) return;
 
     const btn = $("bio-unlock-btn");
     btn.disabled = true;
@@ -696,7 +751,7 @@ async function init() {
 
     try {
       const password = await unwrapPasswordWithFingerprint(biometricRecord);
-      await openVaultWithPassword(cachedRecord, password);
+      await openVaultWithPassword(targetRecord, password);
     } catch (err) {
       errorEl.textContent =
         err?.name === "NotAllowedError"
